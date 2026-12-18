@@ -1,6 +1,8 @@
-# OpenAI 兼容 API
+# Chat Completions 与 Messages
 
-将兼容 Chat Completions 的客户端连接到 Sandclave 智能体。客户端使用网关的 `/v1` 地址和 API 密钥，在 `model` 字段填入**智能体名称**。上游模型由智能体选择。
+使用一个 `type: chat` 渠道将智能体作为模型提供。Chat Completions 和 Anthropic Messages 共用身份验证、智能体列表与超时设置。循环选择上游模型。
+
+在 Studio 的**渠道**中选择**大模型 API**，勾选要提供的协议，保存后重启运行时。省略 `protocols` 时默认同时开启两种协议。旧版 `type: openai` 仍可用，默认行为相同。迁移时保留渠道名称，避免改变会话标识。
 
 - 要沿用客户端的消息和工具，使用[透传循环](#the-pass-through-loop)。默认路由按对话 ID 归并请求，也支持 OpenCode 会话。
 - 要改写提示词或在 Sandclave 内处理工具，可以[编写自己的循环](#writing-your-own-loop)。添加历史记录前先检查[会话路由](#sessions)。
@@ -15,13 +17,14 @@ agents:
   coder:
     loop: ./loops/openai_passthrough.ts
     model: default
-    capabilities: [llm.chat]      # llm.forward 和 openai.request 受它控制
+    capabilities: [llm.chat]      # llm.forward 和 chat.request 受它控制
 
 gateway:
   listen: "127.0.0.1:8080"
   channels:
     - name: api
-      type: openai
+      type: chat
+      protocols: [openai, anthropic]
       agents: [coder]
       auth: key
       keys: ["${COMPAT_API_KEY}"]
@@ -50,8 +53,9 @@ const res = await client.chat.completions.create({ model: "coder", messages: [{ 
 gateway:
   channels:
     - name: api
-      type: openai
-      path: /v1/                  # 提供 <path>chat/completions 和 <path>models
+      type: chat
+      protocols: [openai, anthropic]
+      path: /v1/
       agents: [coder, helper]     # 以模型 ID 的形式暴露（只有一个时可用 `agent:`）
       auth: key                   # user_token | key | none
       keys: ["${COMPAT_API_KEY}"] # 仅用于 auth: key；支持密钥引用
@@ -65,6 +69,7 @@ gateway:
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
+| `protocols` | list | `[openai, anthropic]` | `openai` 开启 `chat/completions`、`models` 和 `models/{id}`。`anthropic` 开启 `messages` 和 `messages/count_tokens`。至少选择一个协议，不能重复。禁用的端点返回 404。 |
 | `path` | string | `/v1/` | 各端点挂载的前缀，必须以 `/` 结尾。发往其下其他路径的请求会得到 OpenAI 格式的 404 信封 |
 | `agents` | list | — | 以模型 ID 形式暴露的智能体。每个名字都必须是已配置的智能体。只有一个时可用简写 `agent:`；两者同时设置会报错 |
 | `auth` | string | — | 必填。`user_token`（按用户的 Bearer 令牌，需要 `runtime.identity.enabled`）、`key`（来自 `keys` 的共享密钥，以 Bearer 令牌或 `x-api-key` 发送），或 `none`（仅当 `gateway.listen` 是回环地址时可用） |
@@ -126,17 +131,19 @@ gateway:
 
 ## 会话
 
-**OpenCode** 可以通过 OpenAI 兼容提供商直接连接 Sandclave。把基础 URL 设为网关的 `/v1` 地址，填入渠道密钥，再选择对外暴露的智能体作为模型。OpenCode 会自动发送 `x-opencode-session-id`，工具执行结果会回到发起调用的 Sandclave 会话。
+使用渠道密钥和已公开的智能体名称（如 `coder`）。如果本地网关监听 8080 端口，请按下表设置客户端。
 
-内置路由 `plugin:per_chat` 按以下顺序选取第一个去掉首尾空白后非空的字符串：
+| 客户端 | 基础地址和协议 | 会话请求头 |
+| --- | --- | --- |
+| OpenCode | `http://127.0.0.1:8080/v1`，选择 OpenAI 兼容协议 | `x-opencode-session-id` |
+| ZCode | `http://127.0.0.1:8080/v1`，选择 Chat Completions | `x-session-id`，同时需要 `x-zcode-query-source` 等 ZCode 标记 |
+| Claude Code | `ANTHROPIC_BASE_URL=http://127.0.0.1:8080` 和 `ANTHROPIC_AUTH_TOKEN` | `x-claude-code-session-id` |
 
-1. 请求头 `X-Sandclave-Conversation`
-2. 请求体中的 `metadata.conversation_id`
-3. 请求头 `x-opencode-session-id`
+设置 `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`，让 Claude Code 标明主请求、维护请求和子智能体。OpenCode 的标题请求可能与主会话共用 ID，建议为维护任务单独指定模型别名。
 
-循环可以从 `msg.payload.conversation_id` 读取选中的 ID。该值由客户端提供，应视为不可信输入。会话按智能体、渠道和调用方隔离。共用同一把 API 密钥的客户端具有相同的调用方身份，`auth: none` 下所有客户端共用匿名身份。需要按用户隔离时，请使用 `auth: user_token`。
+按顺序取第一个非空字符串 — `X-Sandclave-Conversation`、`metadata.conversation_id`、客户端会话请求头。将这些 ID 视为不可信输入。默认路由 `plugin:per_chat` 按智能体、渠道、调用方、客户端和子智能体隔离会话。共用密钥的用户拥有相同的调用方身份。需要按用户隔离时请使用 `auth: user_token`。已识别的维护请求和没有 ID 的子智能体使用短暂会话。更新工作记忆前请检查 `chat.request().client.purpose`。工具结果必须与待处理的调用 ID 匹配。
 
-OpenCode 生成标题等辅助请求也可能携带同一个 ID。请在更新对话记忆前单独处理这些请求，并用待处理的工具调用 ID 核对返回结果。
+**Messages 支持范围。** 向 `/v1/messages` 发送 POST 请求，包含 `model`、正整数 `max_tokens` 和 `messages`。支持文本、系统消息块、客户端工具、工具结果和 SSE 流式响应。适配器跳过助手的思考块，拒绝图片等不支持的内容，不执行提供商专属的服务端工具。向 `/v1/messages/count_tokens` 发送 POST 请求时，按标准化 JSON 每四字节一个 Token 进行本地估算，响应头带有 `X-Sandclave-Token-Count: estimate`。计量请使用提供商返回的实际用量。
 
 没有对话 ID 时，每个请求都会获得一个**短暂会话**，在一轮结束后退出。
 
@@ -146,7 +153,7 @@ OpenCode 生成标题等辅助请求也可能携带同一个 ID。请在更新�
 
 客户端断开就结束请求；短暂会话没人听了，引擎就把它停掉，不会再把 Token 花在没人读的答案上。对话的轮次则会继续跑完。
 
-**区域单元。** 单轮会话和对话会话在 `regional` 单元的任意实例上都能工作：入站请求会持久化到共享 `chat_requests` 表（`chatreq`），以便拥有该会话的实例读取请求体并执行 `llm.forward` / `openai.request`；同时 `replyrelay` 会把流式增量和完整回复中继回持有客户端连接的入口实例。唯一需要注意的限制是：若入口实例在轮次中途重启，该条已打开的 HTTP/SSE 连接会断开，因此仍需配置优雅排空与客户端重试。
+**区域单元。** 单轮会话和对话会话在 `regional` 单元的任意实例上都能工作：入站请求会持久化到共享 `chat_requests` 表（`chatreq`），以便拥有该会话的实例读取请求体并执行 `llm.forward` / `chat.request`；同时 `replyrelay` 会把流式增量和完整回复中继回持有客户端连接的入口实例。唯一需要注意的限制是：若入口实例在轮次中途重启，该条已打开的 HTTP/SSE 连接会断开，因此仍需配置优雅排空与客户端重试。
 
 ## 循环收到什么
 
@@ -167,13 +174,13 @@ OpenCode 生成标题等辅助请求也可能携带同一个 ID。请在更新�
 
 | 调用 | 用途 |
 | --- | --- |
-| `openai.request()` | 完整请求，作为对象：`{ model, stream, messages, params: { temperature?, top_p?, max_tokens?, stop?, seed?, response_format?, parallel_tool_calls? }, tools?, tool_choice?, user?, metadata? }`。超过 4 MiB 的 JSON 会被拒绝 |
+| `chat.request()` / `openai.request()` | 完整请求，作为对象：`{ client, model, stream, messages, params: { temperature?, top_p?, max_tokens?, stop?, seed?, response_format?, parallel_tool_calls? }, tools?, tool_choice?, user?, metadata? }`。超过 4 MiB 的 JSON 会被拒绝 |
 | `llm.forward(opts?)` | 把本轮的请求转发给模型，不必先实体化。返回 `{ text, thinking, thinking_blocks?, tool_calls?, finish_reason, usage, media? }` |
 | `session.reply(t)` | 以结构化答案结束本轮（`boolean`）：`{ text?, tool_calls?, finish_reason?, usage?, reasoning?, thinking? }`（`thinking` 也可作为 `reasoning` 的别名） |
 | `session.send_delta(text)` | 发送答案的一个文本片段（`boolean`） |
 | `session.send(text, opts?)` | 把文本（以及可选 `{ attachments }`）追加到答案；循环去取下一条消息时本轮结束 |
 
-`llm.forward`、`openai.request` 和其他 `llm.*` 调用需要 `llm.chat` 能力。
+`llm.forward`、`chat.request` 和其他 `llm.*` 调用需要 `llm.chat` 能力。
 
 ## 透传循环
 
@@ -224,14 +231,14 @@ function loop() {
 }
 ```
 
-这个循环在透传模式上加上了持久化的事实召回。你也可以读取 `openai.request()`，并用 `llm.decide()` 在不同模型之间路由：
+这个循环在透传模式上加上了持久化的事实召回。你也可以读取 `chat.request()`，并用 `llm.decide()` 在不同模型之间路由：
 
 ```ts
 // af-prelude-version: 2
 function loop() {
   while (true) {
     const msg = session.inbox();
-    const req = openai.request();
+    const req = chat.request();
     const d = llm.decide(msg.text || "", {
       complex: {
         type: "boolean",
@@ -278,7 +285,7 @@ function loop() {
 
 - **审计。** 用 `journal: metadata`（此类型的默认值）时，日志为每个请求和每个答案各留一行，含 ID、大小、用户和耗时，不含文本。
 - **指标。** `sandclave_ephemeral_sessions`（活跃的单轮会话）、`sandclave_ephemeral_cap_drops`（被限额拒绝的请求）、`sandclave_sessions_unloaded`（被卸载的空闲对话），与常见的 `sandclave_llm_*` 和 `sandclave_egress_*` 计数器并列。
-- **Doctor。** `sandclave doctor` 报告每个 `openai` 渠道的认证方式和暴露的智能体，并对 `auth: none` 给出警告。
+- **Doctor。** `sandclave doctor` 报告每个 `chat` 渠道的协议、认证方式和暴露的智能体，并对 `auth: none` 给出警告。
 
 ## 兼容性
 

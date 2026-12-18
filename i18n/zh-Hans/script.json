@@ -97,6 +97,8 @@
   "script.api.llm.embed": "为字符串、字符串数组或多模态片段生成嵌入。",
   "script.api.llm.rerank": "对文档重排；返回的索引从 0 开始。",
   "script.api.llm.decide": "使用校准后的概率评估闭集布尔、单选和评分问题。",
+  "script.api.chat": "Chat Completions 与 Messages 请求。",
+  "script.api.chat.request": "读取标准化请求和客户端会话提示。需要 llm.chat。",
   "script.api.openai": "当前 OpenAI 兼容轮次对应的请求（只读）。",
   "script.api.openai.request": "完整的入站请求，以数据形式返回（超过 4 MiB 会被拒绝，请改用 llm.forward）。",
   "script.api.memory": "按当前轮次身份隔离的个人记忆记录。",

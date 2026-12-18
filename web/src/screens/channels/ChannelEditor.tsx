@@ -25,6 +25,9 @@ import { useClient, useSession } from '@/state/session'
 import { t } from '@/i18n'
 import {
   CHANNEL_TYPES,
+  CHAT_PROTOCOLS,
+  PROTOCOL_LABELS,
+  channelTypeLabel,
   DISCORD_MODES,
   DISCORD_SCENES,
   EMAIL_MODES,
@@ -35,7 +38,7 @@ import {
   ONEBOT11_SCENES,
   ONEBOT12_SCENES,
   ONEBOT_MODES,
-  OPENAI_AUTH_MODES,
+  CHAT_AUTH_MODES,
   QQ_MODES,
   QQ_SCENES,
   SLACK_MODES,
@@ -600,7 +603,8 @@ export function ChannelEditor({
     />
   )
 
-  const openai = form.type === 'openai'
+  const chat = form.type === 'chat'
+  const prefix = form.path.trim() || '/v1/'
   const qq = form.type === 'qq'
   const feishu = form.type === 'feishu'
   const wecom = form.type === 'wecom'
@@ -712,7 +716,7 @@ export function ChannelEditor({
     >
       <div className="flex flex-col gap-3">
         {notice && <Banner tone={notice.tone}>{notice.text}</Banner>}
-        {!openai && form.agent && runtimeOnlyAgents.includes(form.agent) && (
+        {!chat && form.agent && runtimeOnlyAgents.includes(form.agent) && (
           <Banner tone="warning">{t('channels.runtimeOnlyAgentWarn', { name: form.agent })}</Banner>
         )}
         {conflict && (
@@ -728,17 +732,17 @@ export function ChannelEditor({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label={t('common.name')}>
-            <Input placeholder="telegram-main" {...text('name')} />
+            <Input placeholder={chat ? 'coding' : 'telegram-main'} {...text('name')} />
           </Field>
           <Field label={t('channels.field.type')}>
             <Select
               value={form.type}
               onChange={changeType}
-              options={isVirtualCell ? (!existing || existing.type === 'telegram' ? ['telegram'] : [existing.type]) : CHANNEL_TYPES}
+              options={isVirtualCell ? (!existing || existing.type === 'telegram' ? ['telegram'] : [existing.type]) : CHANNEL_TYPES.map((value) => ({ value, label: channelTypeLabel(value) }))}
               placeholder={form.type === '' ? t('channels.chooseType') : undefined}
             />
           </Field>
-          {openai ? (
+          {chat ? (
             <Field label={t('channels.field.agentsExposed')} hint={t('channels.hint.agentsExposed')}>
               <MultiSelect
                 mono
@@ -784,7 +788,7 @@ export function ChannelEditor({
                               ? form.onebot12Mode === 'ws_reverse'
                                 ? t('channels.hint.pathOneBot12Reverse')
                                 : t('channels.hint.pathOneBot12Webhook')
-                              : t('channels.hint.pathDefault')
+                              : chat ? t('channels.hint.pathChat') : t('channels.hint.pathDefault')
               }
             >
               <Input
@@ -808,7 +812,7 @@ export function ChannelEditor({
                                 ? form.onebot12Mode === 'ws_reverse'
                                   ? t('channels.placeholder.pathOneBot12Reverse')
                                   : t('channels.placeholder.pathOneBot12Webhook')
-                                : t('channels.placeholder.pathDefault')
+                                : chat ? '/v1/' : t('channels.placeholder.pathDefault')
                 }
                 {...text('path')}
               />
@@ -1478,8 +1482,22 @@ export function ChannelEditor({
           </div>
         )}
 
-        {openai && (
+        {chat && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <fieldset className="sm:col-span-2">
+              <legend className="mb-2 text-sm font-medium">{t('channels.field.protocols')}</legend>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {CHAT_PROTOCOLS.map((protocol) => (
+                  <Checkbox
+                    key={protocol}
+                    checked={form.protocols.includes(protocol)}
+                    onChange={(checked) => set('protocols', CHAT_PROTOCOLS.filter((p) => p === protocol ? checked : form.protocols.includes(p)))}
+                    label={PROTOCOL_LABELS[protocol]}
+                    hint={prefix + (protocol === 'openai' ? 'chat/completions' : 'messages')}
+                  />
+                ))}
+              </div>
+            </fieldset>
             <Field
               label={t('channels.field.auth')}
               hint={
@@ -1490,7 +1508,7 @@ export function ChannelEditor({
                     : undefined
               }
             >
-              <Select value={form.auth} onChange={(v) => set('auth', v)} options={OPENAI_AUTH_MODES} placeholder={form.auth === '' ? t('channels.chooseAuth') : undefined} />
+              <Select value={form.auth} onChange={(v) => set('auth', v)} options={CHAT_AUTH_MODES} placeholder={form.auth === '' ? t('channels.chooseAuth') : undefined} />
             </Field>
             {form.auth === 'key' ? (
               <SecretField
@@ -1516,13 +1534,15 @@ export function ChannelEditor({
             <Field label={t('channels.field.maxRequestBytes')} hint={t('channels.hint.maxRequestBytes')}>
               <Input mono inputMode="numeric" placeholder="33554432" {...text('maxRequestBytes')} />
             </Field>
-            <Checkbox
-              className="sm:col-span-2"
-              checked={form.exposeReasoning}
-              onChange={(v) => set('exposeReasoning', v)}
-              label={t('channels.exposeReasoning')}
-              hint={t('channels.hint.exposeReasoning')}
-            />
+            {form.protocols.includes('openai') && (
+              <Checkbox
+                className="sm:col-span-2"
+                checked={form.exposeReasoning}
+                onChange={(v) => set('exposeReasoning', v)}
+                label={t('channels.exposeReasoning')}
+                hint={t('channels.hint.exposeReasoning')}
+              />
+            )}
           </div>
         )}
 

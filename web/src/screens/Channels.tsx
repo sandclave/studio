@@ -1,5 +1,5 @@
 // Channels: the gateway's entry points (webhook, Telegram, GitHub webhook,
-// OpenAI-compatible API). Saves go to the deployment config and bind at the next runtime
+// LLM API). Saves go to the deployment config and bind at the next runtime
 // start, so every row says whether it is live or waiting for a restart.
 import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -15,7 +15,7 @@ import { useClient, useSession } from '@/state/session'
 import { confirm, info, toast } from '@/state/ui'
 import { t } from '@/i18n'
 import { ChannelEditor } from './channels/ChannelEditor'
-import { DISCORD_DEFAULT_SCENES, FEISHU_DEFAULT_SCENES, ONEBOT11_DEFAULT_SCENES, ONEBOT12_DEFAULT_SCENES, QQ_DEFAULT_SCENES, SLACK_DEFAULT_SCENES, channelAgents, channelTitle, humanBytes } from './channels/model'
+import { CHAT_PROTOCOLS, PROTOCOL_LABELS, channelTypeLabel, isChat, DISCORD_DEFAULT_SCENES, FEISHU_DEFAULT_SCENES, ONEBOT11_DEFAULT_SCENES, ONEBOT12_DEFAULT_SCENES, QQ_DEFAULT_SCENES, SLACK_DEFAULT_SCENES, channelAgents, channelTitle, humanBytes } from './channels/model'
 import { useAlive } from './channels/useAlive'
 
 interface ChannelsData {
@@ -363,9 +363,13 @@ function ChannelFacts({ ch }: { ch: Channel }) {
         )
       }
       break
+    case 'chat':
     case 'openai': {
       const refs = (ch.key_refs ?? []).join(', ')
       facts.push(
+        <Fact key="protocols" label={t('channels.field.protocols')}>
+          <Value>{(ch.protocols ?? CHAT_PROTOCOLS).map((p) => PROTOCOL_LABELS[p]).join(', ')}</Value>
+        </Fact>,
         <Fact key="auth" label={t('channels.fact.auth')}>
           <Value>{ch.auth || '—'}</Value>
         </Fact>,
@@ -386,9 +390,9 @@ function ChannelFacts({ ch }: { ch: Channel }) {
       break
     }
   }
-  // The audit mode applies to every channel type. An openai row always shows
+  // The audit mode applies to every channel type. A chat row always shows
   // it (above); any other type shows it when it is not the default.
-  if (ch.type !== 'openai' && ch.journal && ch.journal !== 'full') {
+  if (!isChat(ch.type) && ch.journal && ch.journal !== 'full') {
     facts.push(
       <Fact key="journal" label={t('channels.fact.journal')}>
         <Value>{ch.journal}</Value>
@@ -682,7 +686,7 @@ export default function Channels() {
                         <span className="truncate text-base font-semibold" title={title}>
                           {title}
                         </span>
-                        <Chip tone="accent">{ch.type}</Chip>
+                        <Chip tone="accent">{channelTypeLabel(ch.type)}</Chip>
                         {isVirtualCell && ch.type === 'telegram' && (
                           <Chip tone={ch.source === 'managed' ? 'success' : 'neutral'}>
                             {t(ch.source === 'managed' ? 'channels.chip.managed' : 'channels.chip.byo')}

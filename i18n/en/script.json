@@ -97,6 +97,8 @@
   "script.api.llm.embed": "Embed a string, an array of strings, or multimodal parts.",
   "script.api.llm.rerank": "Rerank documents; result indexes are zero-based.",
   "script.api.llm.decide": "Evaluate closed-set boolean, choice, and score questions with calibrated probabilities.",
+  "script.api.chat": "Chat Completions and Messages requests.",
+  "script.api.chat.request": "Read the normalized request and client session hints. Requires llm.chat.",
   "script.api.openai": "The request behind the current OpenAI-compatible turn (read-only).",
   "script.api.openai.request": "Full inbound request as JSON data (refused above 4 MiB; use llm.forward instead).",
   "script.api.memory": "Personal memory records scoped by the turn identity.",

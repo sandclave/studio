@@ -1,6 +1,8 @@
-# OpenAI-compatible API
+# Chat Completions & Messages
 
-Connect a Chat Completions client to a Sandclave agent. The client uses the gateway’s `/v1` URL, an API key and the **agent name** in the `model` field. The agent chooses the upstream model.
+Expose an agent as a model with one `type: chat` channel. Chat Completions and Anthropic Messages share the same authentication, agent list and timeout. The loop chooses the upstream model.
+
+In Studio, choose **Channels → New channel → LLM API**, select the protocols, save and restart the runtime. Omitting `protocols` enables both. The legacy `type: openai` alias has the same defaults. Keep the channel name when migrating to preserve session identity.
 
 - To keep the client’s messages and tools, use the [pass-through loop](#the-pass-through-loop). The default route groups requests that share a conversation ID, including OpenCode sessions.
 - To change the prompt or handle tools in Sandclave, [write your own loop](#writing-your-own-loop). Check [session routing](#sessions) before adding history.
@@ -15,13 +17,14 @@ agents:
   coder:
     loop: ./loops/openai_passthrough.ts
     model: default
-    capabilities: [llm.chat]      # llm.forward and openai.request are gated by it
+    capabilities: [llm.chat]      # llm.forward and chat.request are gated by it
 
 gateway:
   listen: "127.0.0.1:8080"
   channels:
     - name: api
-      type: openai
+      type: chat
+      protocols: [openai, anthropic]
       agents: [coder]
       auth: key
       keys: ["${COMPAT_API_KEY}"]
@@ -51,8 +54,9 @@ const res = await client.chat.completions.create({ model: "coder", messages: [{ 
 gateway:
   channels:
     - name: api
-      type: openai
-      path: /v1/                  # serves <path>chat/completions and <path>models
+      type: chat
+      protocols: [openai, anthropic]
+      path: /v1/
       agents: [coder, helper]     # exposed as model ids (or `agent:` for one)
       auth: key                   # user_token | key | none
       keys: ["${COMPAT_API_KEY}"] # auth: key only; secret references work
@@ -66,6 +70,7 @@ gateway:
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
+| `protocols` | list | `[openai, anthropic]` | `openai` enables `chat/completions`, `models` and `models/{id}`. `anthropic` enables `messages` and `messages/count_tokens`. Choose at least one, without duplicates. Disabled endpoints return 404. |
 | `path` | string | `/v1/` | Prefix the endpoints hang off; must end in `/`. A request to any other path under it gets OpenAI's 404 envelope |
 | `agents` | list | — | Agents exposed as model ids. Every name must be a configured agent. `agent:` is the shorthand for one; setting both is an error |
 | `auth` | string | — | Required. `user_token` (per-user bearer tokens; needs `runtime.identity.enabled`), `key` (a shared key from `keys`, sent as a bearer token or in `x-api-key`), or `none` (only when `gateway.listen` is a loopback address) |
@@ -150,17 +155,19 @@ logged.
 
 ## Sessions
 
-**OpenCode** can connect directly through its OpenAI-compatible provider. Set the base URL to the gateway’s `/v1`, supply the channel key and select the exposed agent as the model. OpenCode sends `x-opencode-session-id` automatically. Tool results return to the same Sandclave session as the request that produced the call.
+Use the channel key and an exposed agent name such as `coder`. For a local gateway listening on port 8080, configure the client as follows.
 
-The built-in `plugin:per_chat` route uses the first nonblank string in this order:
+| Client | Base URL and protocol | Session header |
+| --- | --- | --- |
+| OpenCode | `http://127.0.0.1:8080/v1` with OpenAI-compatible | `x-opencode-session-id` |
+| ZCode | `http://127.0.0.1:8080/v1` with Chat Completions | `x-session-id` with a ZCode marker such as `x-zcode-query-source` |
+| Claude Code | `ANTHROPIC_BASE_URL=http://127.0.0.1:8080` and `ANTHROPIC_AUTH_TOKEN` | `x-claude-code-session-id` |
 
-1. `X-Sandclave-Conversation` header
-2. `metadata.conversation_id` in the request body
-3. `x-opencode-session-id` header
+Set `CLAUDE_CODE_GATEWAY_HINT_HEADERS=1` for Claude Code to distinguish main requests, maintenance and subagents. With OpenCode, consider a separate model alias for maintenance because title requests can share the main session ID.
 
-The loop receives the selected ID in `msg.payload.conversation_id`. Treat it as untrusted input. Sessions are scoped to the agent, channel and caller. Anyone sharing an API key shares a caller identity, and `auth: none` gives everyone the same anonymous identity. Use `auth: user_token` for per-user isolation.
+The first nonblank string wins in this order — `X-Sandclave-Conversation`, `metadata.conversation_id`, then the client header. Treat these IDs as untrusted. The default `plugin:per_chat` route separates conversations by agent, channel, caller, client and subagent. Users sharing a key share a caller identity. Use `auth: user_token` for per-user isolation. Recognized maintenance requests and subagents without an ID get ephemeral sessions. Check `chat.request().client.purpose` before touching working memory. Always match results to pending tool call IDs.
 
-OpenCode can reuse the same ID for auxiliary requests such as generating a title. Handle those separately in your loop before updating conversation memory. Match tool results against the pending tool call ID.
+**Messages support.** POST `/v1/messages` with `model`, positive `max_tokens` and `messages`. Text, system blocks, client tools, tool results and streamed SSE are supported. The adapter skips assistant thinking blocks, rejects unsupported content such as images and does not run provider-specific server tools. POST `/v1/messages/count_tokens` returns a local estimate of one token per four normalized JSON bytes, marked by `X-Sandclave-Token-Count: estimate`. Use provider usage for accounting.
 
 Without a conversation ID, each request gets an **ephemeral** session that ends after one turn.
 
@@ -176,7 +183,7 @@ A client disconnect ends the request; when nobody is left listening to an
 ephemeral session the engine stops it, so no more tokens are spent on an answer
 nobody will read. A conversation's turn is left to finish.
 
-**Regional cells.** Both one-turn and conversation sessions work across instances in a `regional` cell: incoming requests are persisted to the shared `chat_requests` table (`chatreq`) so `llm.forward` / `openai.request` on the owning pod can read the body, and `replyrelay` relays streaming deltas and replies back to the ingress instance holding the client socket. The remaining caveat is that an open HTTP/SSE socket drops if the ingress pod restarts mid-turn, so configure graceful drain and client retries.
+**Regional cells.** Both one-turn and conversation sessions work across instances in a `regional` cell: incoming requests are persisted to the shared `chat_requests` table (`chatreq`) so `llm.forward` / `chat.request` on the owning pod can read the body, and `replyrelay` relays streaming deltas and replies back to the ingress instance holding the client socket. The remaining caveat is that an open HTTP/SSE socket drops if the ingress pod restarts mid-turn, so configure graceful drain and client retries.
 
 ## What the loop receives
 
@@ -199,13 +206,13 @@ a tool result); it is what the safety profile screens on the way in.
 
 | Call | Purpose |
 | --- | --- |
-| `openai.request()` | The full request as an object: `{ model, stream, messages, params: { temperature?, top_p?, max_tokens?, stop?, seed?, response_format?, parallel_tool_calls? }, tools?, tool_choice?, user?, metadata? }`. Refused above 4 MiB of JSON |
+| `chat.request()` / `openai.request()` | The full request as an object: `{ client, model, stream, messages, params: { temperature?, top_p?, max_tokens?, stop?, seed?, response_format?, parallel_tool_calls? }, tools?, tool_choice?, user?, metadata? }`. Refused above 4 MiB of JSON |
 | `llm.forward(opts?)` | Forward the turn's request to a model without materialising it. Returns `{ text, thinking, thinking_blocks?, tool_calls?, finish_reason, usage, media? }` |
 | `session.reply(t)` | Finish the turn with a structured answer (`boolean`): `{ text?, tool_calls?, finish_reason?, usage?, reasoning?, thinking? }` (`thinking` is accepted as an alias for `reasoning`) |
 | `session.send_delta(text)` | Send one text fragment of the answer (`boolean`) |
 | `session.send(text, opts?)` | Append text (and optional `{ attachments }`) to the answer; the turn ends when the loop asks for the next message |
 
-`llm.forward`, `openai.request` and the other `llm.*` calls need the `llm.chat`
+`llm.forward`, `chat.request` and the other `llm.*` calls need the `llm.chat`
 capability.
 
 ## The pass-through loop
@@ -268,14 +275,14 @@ function loop() {
 ```
 
 That loop extends the pass-through pattern with durable fact recall. You can also
-inspect `openai.request()` and route between models with `llm.decide()`:
+inspect `chat.request()` and route between models with `llm.decide()`:
 
 ```ts
 // af-prelude-version: 2
 function loop() {
   while (true) {
     const msg = session.inbox();
-    const req = openai.request();
+    const req = chat.request();
     const d = llm.decide(msg.text || "", {
       complex: {
         type: "boolean",
@@ -352,7 +359,7 @@ prose could not tell.
   `sandclave_ephemeral_cap_drops` (requests refused by the limit) and
   `sandclave_sessions_unloaded` (idle conversations unloaded), next to the
   usual `sandclave_llm_*` and `sandclave_egress_*` counters.
-- **Doctor.** `sandclave doctor` reports each `openai` channel's auth mode and
+- **Doctor.** `sandclave doctor` reports each `chat` channel's protocols, auth mode and
   exposed agents, and warns about `auth: none`.
 
 ## Compatibility

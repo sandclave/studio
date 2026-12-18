@@ -52,7 +52,7 @@
   "docs.page.loopsReference": "Loop API",
   "docs.page.opsReference": "Operations",
   "docs.page.typesReference": "Types",
-  "docs.page.openaiApi": "OpenAI-compatible API",
+  "docs.page.openaiApi": "Chat Completions & Messages",
   "docs.filterOutline": "Filter headings…",
   "docs.noOutlineMatches": "No matching headings.",
   "docs.englishOnly": "This guide has no translation yet; it is shown in English.",

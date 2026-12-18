@@ -52,7 +52,7 @@
   "docs.page.loopsReference": "循环 API",
   "docs.page.opsReference": "操作参考",
   "docs.page.typesReference": "类型参考",
-  "docs.page.openaiApi": "OpenAI 兼容 API",
+  "docs.page.openaiApi": "Chat Completions 与 Messages",
   "docs.filterOutline": "筛选标题…",
   "docs.noOutlineMatches": "没有匹配的标题。",
   "docs.englishOnly": "此指南暂无译文，现以英文显示。",

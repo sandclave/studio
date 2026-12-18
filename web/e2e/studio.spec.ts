@@ -33,6 +33,42 @@ test.describe('Sandclave Studio E2E (mock admin API)', () => {
     expect(errors).toEqual([])
   })
 
+  test('LLM API edits a legacy channel without dropping its key or enabling an unchecked protocol', async ({ page }) => {
+    await connectToMock(page)
+    const channel = { index: 0, name: 'coding', type: 'openai', agents: ['helper'], path: '/v1/', auth: 'key', has_keys: true, live: true }
+    const list = { ok: true, editable: true, mode: 'file', channels: [channel] }
+    await page.route('**/admin/api/studio/channels', (route) => route.fulfill({ json: list }))
+    await page.route('**/admin/api/studio/channels/0', (route) => {
+      const draft = route.request().postDataJSON().channel
+      return route.fulfill({ json: { ...list, restart_required: true, channels: [{ ...channel, ...draft, live: false }] } })
+    })
+    await page.goto('/#/channels')
+    await expect(page.getByText('LLM API', { exact: true })).toBeVisible()
+    const edit = page.getByRole('button', { name: 'Edit coding' })
+    await edit.click()
+    const dialog = page.getByRole('dialog')
+    const openai = dialog.getByRole('checkbox', { name: /OpenAI Chat Completions/ })
+    const anthropic = dialog.getByRole('checkbox', { name: /Anthropic Messages/ })
+    await expect(openai).toBeChecked()
+    await expect(anthropic).toBeChecked()
+    await expect(dialog.getByText('/v1/messages', { exact: true })).toBeVisible()
+    await openai.uncheck()
+    await anthropic.uncheck()
+    const save = dialog.getByRole('button', { name: 'Save', exact: true })
+    await save.click()
+    await expect(dialog.getByText('Choose at least one protocol.')).toBeVisible()
+    await anthropic.check()
+    const pending = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/studio/channels/0'))
+    await save.click()
+    const draft = (await pending).postDataJSON().channel
+    expect(draft).toMatchObject({ name: 'coding', type: 'chat', agents: ['helper'], auth: 'key', protocols: ['anthropic'] })
+    expect(draft.keys).toBeUndefined()
+    await expect(dialog).toBeHidden()
+    await edit.click()
+    await expect(openai).not.toBeChecked()
+    await expect(anthropic).toBeChecked()
+  })
+
   test('agent opens directly in the shared Projects editor with TypeScript QuickJS-NG diagnostics', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (err) => errors.push(err.message))

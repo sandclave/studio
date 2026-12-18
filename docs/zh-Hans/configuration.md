@@ -106,7 +106,7 @@ YAML 定义*拓扑* —— 有什么、怎么连。行为放在 TypeScript/JS �
 | `admin.tcp` | bool | true | 在 HTTP 监听器（`gateway.listen`）上提供管理面，挂 `/admin/` 以及 `/healthz`、`/readyz`、`/metrics`。`false` 则只在 `admin.socket` 上提供；两种传输至少要留一个。不存在 `admin.listen`：管理面没有自己的端口，设置了会被拒绝 |
 | `admin.operators` | map | {} | 具名管理令牌（`name: token`），每个的权限与 `ADMIN_TOKEN` 相同。请求在日志里归属到对应名字。值可以是 `${VAR}` 或 `cred:<service>` 引用，启动时解析；解析不出来的会被跳过并给出警告 |
 | `limits.sessions_per_tenant` | int | 0 | 在 supervisor 的派生边界（路由首触和 `agent.spawn`）限制每个租户的活跃会话数。0 表示不限 |
-| `limits.ephemeral_per_tenant` | int | 16 | 限制每个用户的并发单轮会话数（OpenAI 渠道的默认会话类型）。与 `sessions_per_tenant` 分开，所以无状态流量挤不掉对话名额。它需要有用户才能计数，因此没有用户的请求（`auth: key` 或 `none` 的 `openai` 渠道）不受它限制。0 表示不限 |
+| `limits.ephemeral_per_tenant` | int | 16 | 限制每个用户的并发单轮会话数（大模型 API 渠道的默认会话类型）。与 `sessions_per_tenant` 分开，所以无状态流量挤不掉对话名额。它需要有用户才能计数，因此没有用户的请求（`auth: key` 或 `none` 的 `chat` 渠道）不受它限制。0 表示不限 |
 | `limits.egress_per_minute` | int | 0 | 限制每个租户每分钟的 `http.request` 和邮件操作次数（固定窗口）。0 表示不限。租户之间的操作池公平性始终开启，不可配置 |
 | `studio.enabled` | bool | true | 提供 `/admin/api/studio/*`（构建器、调试台、追踪）。没有管理令牌时该 API 无实际作用；`false` 返回 503 |
 | `studio.workspace` | string | <config dir>/studio | 单文件部署把 Studio 的循环和提示词写在这里。目录部署则写自己的 `loops/`、`prompts/` 和 `profiles/` |
@@ -258,7 +258,7 @@ sandclave migrate blobs ./data/media -kind media -config sandclave.yaml
 
 运行时本身不带内嵌的浏览器界面或终端面板 —— 它在 `/admin/api/` 下提供一套无头的 JSON 与 SSE 控制面，**Sandclave Studio**（以及自动化脚本）连的就是它。
 
-**一个端口。** 管理面和渠道共用 `gateway.listen`：`/admin/api/*`、`/admin/sessions`、`/healthz`、`/readyz` 和 `/metrics`。`/admin/`、`/healthz`、`/readyz`、`/metrics`、`/health`、`/worker/`、`/v1/users/` 与 `/v1/`（保留给 `openai`）下的渠道路径会被拒绝。
+**一个端口。** 管理面和渠道共用 `gateway.listen`：`/admin/api/*`、`/admin/sessions`、`/healthz`、`/readyz` 和 `/metrics`。`/admin/`、`/healthz`、`/readyz`、`/metrics`、`/health`、`/worker/`、`/v1/users/` 与 `/v1/`（保留给 `chat`）下的渠道路径会被拒绝。
 
 **认证：** 每条管理 API 路由（以及 `/metrics` 和 `/admin/sessions`）都要 Bearer 令牌 —— 即使来自回环地址也一样。设置 `ADMIN_TOKEN`（或具名 `runtime.admin.operators`）即可固定；否则会生成一个随机的每次启动令牌，只打印一次到日志。每次启动的令牌对任何能读日志的人都不算秘密，所以在令牌是临时生成的情况下，管理面**只应答本地客户端**：来自另一台机器的请求，或带了 `Forwarded`、`X-Forwarded-For`、`X-Real-IP` 的请求（所以同机上的反代不算本地），一律 `403`；`/healthz` 和 `/readyz` 则对负载均衡器保持开放。配置了凭据就会把管理面开放给远程客户端，只靠令牌把守，所以前面要加 TLS。区域单元必须配置一个：每次启动的令牌别的实例不认识。密钥全程只写：列举端点返回元数据和指纹，从不返回值；配置视图会遮住敏感键，同时保留 `${VAR}` 占位符。
 
@@ -304,7 +304,7 @@ sandclave migrate blobs ./data/media -kind media -config sandclave.yaml
 - **项目工作台** —— 集成**智能体**、**编辑器**、**组合**（Compose）与**拓扑图**的统一工作台：按项目筛选、从标准助手模板（`personal-assistant-v1`、`standard-chat-v1`、`standard-file-reader-v1`）、群聊模板或空白创建、对话或删除智能体与派生方案，引导式组合 `sandclave:loops/v1` 并支持差异预览与可撤销编辑（或展开为 `loops.turn`），浏览**标准工具**（支持预设成员复选框）与面向入口文件的**配方**，运行零写入**测试草稿**（0 断言显示 `未断言` / `Unasserted`，并标明模型与指令来源），通过 `QuickOpen` 跳转到符号，编辑多文件循环包、指令与共享包，并查看实时拓扑图（`/admin/api/studio/projects*`）。
 - 新建或打开静态智能体时，**循环**页会同时显示**组合**面板和可编辑的 TypeScript。可以添加命令和工具、直接编辑代码或**测试草稿**。在**配置**中设置名称、模型、能力、技能和预算，在**指令**中编辑提示词，在 **YAML** 中直接编辑定义。派生方案默认打开**配置**。点击**文件**管理文件和共享包，在**结果面板**中查看诊断与测试记录。*校验*会检查 prelude 指令与智能体定义；*应用*装进运行时；*应用并保存*（默认）写进配置。
 - **调试台** —— 三栏工作区：左侧会话列表、中间主区域（**追踪 / 流程图 / 回放与评测 / 对比**，支持紧凑渲染 `loops.chat` / `loops.onText` / `loops.turn` 节点并将 0 断言运行标记为 `未断言`）、右侧**对话**提示框。每条对话串是一个独立会话（`<agent>|studio:<thread>`），支持可选的*以用户身份* UUID 作用域。
-- **渠道** —— 管理 `webhook`、`telegram`、`qq`、`feishu`、`wecom`、`discord`、`slack`、`onebot11`、`onebot12`、`email`、`github` 和 `openai` 渠道；密钥保持只写。轮询、WebSocket、Gateway、Socket 和邮件渠道在保存后热重载；HTTP webhook 路由在下次重启时绑定。
+- **渠道** —— 管理 `webhook`、`telegram`、`qq`、`feishu`、`wecom`、`discord`、`slack`、`onebot11`、`onebot12`、`email`、`github` 和 `chat` 渠道；密钥保持只写。轮询、WebSocket、Gateway、Socket 和邮件渠道在保存后热重载；HTTP webhook 路由在下次重启时绑定。
 - **配置中心** —— 统一配置中心，涵盖**模型**（`sandclave` Router、`anthropic`、`openai`、`openai-responses`、`gemini`、`rerank`、`openai-decisions`、`gemini-decisions`、`systemone`）、**记忆**（`memory.backends` 与 `profiles.memory`）、**安全**（`profiles.safety`、`safety.classifiers` 与 `safety.script_filters`）、**凭据**（全局与按用户）、**限额与预设**、**插件**（`/admin/api/studio/plugins*` 自定义 TypeScript 插件包与覆写）以及**原始 YAML**（`/admin/api/config*`）。
 - **配置中心 → 用户身份**用于设置个人资料和注册策略。点击**检查 YAML 更改**，确认并保存，再重启运行时。只启用个人资料不会开放公开用户 API。
 - **管理**下的**用户**用于管理智能体用户的配额、关联账号和迁移。仅在公开 API 设置为邀请注册时显示**邀请**。**群组**管理成员和群主，**共享记忆**控制智能体可以为哪些用户读写记忆池。Studio 管理员凭据单独配置。
@@ -704,7 +704,7 @@ profiles:
 
 ### `gateway` —— 一个共享 HTTP 监听器
 
-所有 HTTP 渠道（`webhook`、`github`、`telegram` webhook/auto、`qq` webhook、`feishu` webhook、`wecom`、`discord` interactions、`slack` events、`onebot11`/`onebot12` `ws_reverse` 与 `webhook`、`openai`）都把路径挂到**一个共享 HTTP 服务器**上 —— 没有按渠道的 `listen`。入站轮询/WebSocket/Gateway/Socket/邮件渠道主动向外建连，并可在 Studio 保存后热重载。监听器在 `gateway.listen` 设一次（默认 `:8080`），这个服务器还提供 `GET /health` → `200 {"ok":true}`，供探针和反代健康检查使用。`gateway.public_url` 是外部可达的基础地址（例如 `https://bot.example.com`），运行时需要替你注册 webhook 时用它。
+所有 HTTP 渠道（`webhook`、`github`、`telegram` webhook/auto、`qq` webhook、`feishu` webhook、`wecom`、`discord` interactions、`slack` events、`onebot11`/`onebot12` `ws_reverse` 与 `webhook`、`chat`）都把路径挂到**一个共享 HTTP 服务器**上 —— 没有按渠道的 `listen`。入站轮询/WebSocket/Gateway/Socket/邮件渠道主动向外建连，并可在 Studio 保存后热重载。监听器在 `gateway.listen` 设一次（默认 `:8080`），这个服务器还提供 `GET /health` → `200 {"ok":true}`，供探针和反代健康检查使用。`gateway.public_url` 是外部可达的基础地址（例如 `https://bot.example.com`），运行时需要替你注册 webhook 时用它。
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -735,9 +735,9 @@ profiles:
 | `onebot11` | OneBot v11（`ws`、`ws_reverse` 或 `webhook`，可选 `token`，webhook 可选 `secret` HMAC-SHA1；可通过 `/link` 关联） |
 | `onebot12` | OneBot v12（`ws`、`ws_reverse` 或 `webhook`，可选 `token`，支持 `private`/`group`/`channel` 场景；可通过 `/link` 关联） |
 | `email` | IMAP + SMTP 回复渠道（默认 `mode: idle` 或 `poll`，`imap_host`/`port`、`smtp_host`/`port`、凭据、`poll_interval`；可通过 `/link` 关联） |
-| `openai` | 在 `<path>chat/completions` 提供 OpenAI Chat Completions API，在 `<path>models` 提供模型列表。`model` 是暴露的 `agents` 之一，每个跑自己的 `loop:`；把智能体指向一个调用 `llm.forward()` 的透传循环，就能把客户端的消息、工具和采样参数原样转发给它的模型。`auth` 可以是 `user_token`（按用户 Bearer，需要 `runtime.identity.enabled`）、`key`（来自 `keys` 的共享密钥）或 `none`（仅回环监听器）。此类型的 `journal` 默认是 `metadata`，对话文本因此永不进入审计日志。见 [OpenAI 兼容 API](openai-api.md) |
+| `chat` | `protocols` 选择 OpenAI Chat Completions (`openai`)、Anthropic Messages (`anthropic`) 或两者（默认）。旧版 `type: openai` 仍可用。客户端用 `model` 指定 `agents` 中的智能体。`auth` 可选 `key`、`user_token`（需启用身份功能）或 `none`（仅回环地址）。`journal` 默认为 `metadata`。见[大模型 API](openai-api.md) |
 
-每个 HTTP 渠道的 `path` 必须以 `/` 结尾（子树挂载）。UUID 风格的路径片段是推荐的不可猜密钥前缀。两个渠道挂同一个路径是启动错误，`openai` 渠道的端点与另一个渠道的子树重叠也是。渠道凭据（`telegram` 的 `token`/`secret_token`、`github` 的 `secret`、`qq` 的 `secret`、`feishu` 的 `secret`/`token`/`encrypt_key`、`wecom` 的 `secret`/`token`/`encrypt_key`、`discord` 的 `token`/`public_key`、`slack` 的 `token`/`app_token`/`secret`、`onebot11`/`onebot12` 的 `token`/`secret`、`email` 的 `username`/`password` 以及 `openai` 的 `keys`）都是密钥（见注册表）：单文件路径上做环境变量插值，configdir 路径上是惰性引用 —— 解析不出来的会跳过该渠道并给出警告，绝不导致启动失败。
+每个 HTTP 渠道的 `path` 必须以 `/` 结尾（子树挂载）。UUID 风格的路径片段是推荐的不可猜密钥前缀。两个渠道挂同一个路径是启动错误，`chat` 渠道的端点与另一个渠道的子树重叠也是。渠道凭据（`telegram` 的 `token`/`secret_token`、`github` 的 `secret`、`qq` 的 `secret`、`feishu` 的 `secret`/`token`/`encrypt_key`、`wecom` 的 `secret`/`token`/`encrypt_key`、`discord` 的 `token`/`public_key`、`slack` 的 `token`/`app_token`/`secret`、`onebot11`/`onebot12` 的 `token`/`secret`、`email` 的 `username`/`password` 以及 `chat` 的 `keys`）都是密钥（见注册表）：单文件路径上做环境变量插值，configdir 路径上是惰性引用 —— 解析不出来的会跳过该渠道并给出警告，绝不导致启动失败。
 
 **QQ 机器人**（`type: qq`）细节：
 
@@ -749,7 +749,7 @@ profiles:
 - **重复。** 平台可能重复投递同一条消息（webhook 重试、恢复后的重放）；30 分钟内重复的消息 ID 会被丢弃。
 - **控制台设置。** 从 q.qq.com 的机器人页面复制 AppID 和 AppSecret。webhook 模式在那里填回调地址，并把运行时的出口 IP 加进控制台要求的 IP 白名单；websocket 模式只需要白名单。机器人处于沙箱状态时，只有在控制台配置过的沙箱群、频道和成员才能触达它。
 
-**审计模式**按渠道设置：`journal: full`（除 `openai` 外每种类型的默认值）记录消息文本和附件描述符，`journal: metadata`（`openai` 的默认值）每条消息记一行，含 ID、大小、用户和耗时，**绝不含文本**，`journal: off` 对该渠道什么都不记。见 [`audit`](#audit--message-journal)。
+**审计模式**按渠道设置：`journal: full`（除 `chat` 外每种类型的默认值）记录消息文本和附件描述符，`journal: metadata`（`chat` 的默认值）每条消息记一行，含 ID、大小、用户和耗时，**绝不含文本**，`journal: off` 对该渠道什么都不记。见 [`audit`](#audit--message-journal)。
 
 **入站媒体**按渠道通过 `media:` 段选择性开启 —— 一组 MIME 模式白名单（`image/*`、`application/pdf`、`audio/*` 等）加 `max_bytes`（默认 8 MiB）。Telegram 下载文件（getFile），webhook 接受 base64 `attachments`；字节落到内容寻址的 blob 存储里（默认本地文件系统，或经顶层 `media:` 配置用 S3/MinIO），消息只带很小的片段描述符。没有 media 段时，附件被丢弃，只有文本/说明文字流过。
 
@@ -816,9 +816,10 @@ gateway:
 #     api_base: ws://127.0.0.1:8088
 #     token: ${ONEBOT12_TOKEN}
 #     scenes: [private, group, channel] # private | group | group_all | channel | channel_all
-    - type: openai
+    - type: chat
+      protocols: [openai, anthropic]
       name: api
-      path: /v1/                     # 提供 <path>chat/completions 和 <path>models
+      path: /v1/
       agents: [bot]                  # 作为模型 id 开放
       auth: key                      # user_token | key | none（仅限回环）
       keys: ["${COMPAT_API_KEY}"]    # auth: key
@@ -1100,7 +1101,7 @@ agents:
 
 **能力上限**：`plugins.allow_capabilities`（全局）⊇ `agents.<name>.capabilities`（按智能体）⊇ 派生时授予（子会话）。你无法委派自己没有的能力。智能体省略 `capabilities` 时得到默认值 `[llm.chat, memory, tools, agent.send, net.http, users]` —— 注意 `net.search`、`net.browser`、`net.mail`、`shell.exec`、`net.ssh`、`files`、`session.state`、`scheduler`、`channel.push`、`os.env`、`agent.request` 和 `agent.spawn` *不是*默认值，必须显式声明。
 
-**能力在运行时强制执行**，而不只是在启动时校验。每种能力门控其后的脚本操作：`llm.chat` → `llm.*` 与 `openai.request`，`memory` → `memory.*` 与 `store.*`，`tools` → `tools.*`，`shell.exec` → `shell.*`，`net.ssh` → `ssh.*`，`net.http` → `http.request`/`http.get`/`http.post`，`os.env` → `os.env`（托管/虚拟单元模式下禁用），`net.search` → `search.*`，`net.browser` → `browser.*`，`net.mail` → `mail.*`，`scheduler` → `scheduler.*`，`files` → `files.*`，`session.state` → `session.state.*`，`users` → `user.*`，`channel.push` → `session.push` / `session.push_user`。省略了某个能力的智能体会被拒绝，消息点名操作、智能体和缺失的能力 —— 操作仍然可达，只是明确失败，而不是消失成 undefined 属性错误。`agent.send`、`agent.request` 和 `agent.spawn` 一直就是这样强制的；其余现在也对齐了。`runtime.*` 和 `credential.get` 刻意不受门控 —— 前者是每个智能体都需要的循环机制，后者已经由智能体自己的凭据列表划定范围。启动警告会逐条列出从每个智能体和方案收回了什么。只有为了让一个依赖「每个智能体都有每个操作」的配置继续跑，才把 `plugins.enforce_capabilities: false`（默认 `true`）。
+**能力在运行时强制执行**，而不只是在启动时校验。每种能力门控其后的脚本操作：`llm.chat` → `llm.*` 与 `chat.request`，`memory` → `memory.*` 与 `store.*`，`tools` → `tools.*`，`shell.exec` → `shell.*`，`net.ssh` → `ssh.*`，`net.http` → `http.request`/`http.get`/`http.post`，`os.env` → `os.env`（托管/虚拟单元模式下禁用），`net.search` → `search.*`，`net.browser` → `browser.*`，`net.mail` → `mail.*`，`scheduler` → `scheduler.*`，`files` → `files.*`，`session.state` → `session.state.*`，`users` → `user.*`，`channel.push` → `session.push` / `session.push_user`。省略了某个能力的智能体会被拒绝，消息点名操作、智能体和缺失的能力 —— 操作仍然可达，只是明确失败，而不是消失成 undefined 属性错误。`agent.send`、`agent.request` 和 `agent.spawn` 一直就是这样强制的；其余现在也对齐了。`runtime.*` 和 `credential.get` 刻意不受门控 —— 前者是每个智能体都需要的循环机制，后者已经由智能体自己的凭据列表划定范围。启动警告会逐条列出从每个智能体和方案收回了什么。只有为了让一个依赖「每个智能体都有每个操作」的配置继续跑，才把 `plugins.enforce_capabilities: false`（默认 `true`）。
 
 **清晰区分循环、工具与记忆命名。** 各类对象使用互不混淆的写法：
 

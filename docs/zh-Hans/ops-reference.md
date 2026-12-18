@@ -578,11 +578,24 @@ function classifyTicket(body: string): string {
 }
 ```
 
+## `chat`
+
+### `chat.request`
+
+在 `session.inbox()` 后读取本轮的 [ChatRequest](types-reference.md#chatrequest)。两种协议都需要 `llm.chat` 能力，大小上限为 4 MiB。别名 `openai.request` 与此调用共用同一个宿主操作，追踪和模拟都使用该名称。
+
+```ts
+function isMaintenance(): boolean {
+  const { purpose } = chat.request().client;
+  return purpose === "auxiliary" || purpose === "compaction";
+}
+```
+
 ## `openai`
 
 ### `openai.request`
 
-- **签名**：`openai.request(): OpenAIRequest` — [OpenAIRequest](types-reference.md#openairequest)
+- **签名**：`openai.request(): ChatRequest` — [ChatRequest](types-reference.md#chatrequest)
 - **能力要求**：`llm.chat` · **执行方式**：内联
 
 将当前 OpenAI 兼容渠道请求作为结构化 JSON 数据返回。若序列化体超过 4 MiB 则会拒绝（请改用 `llm.forward()`）。

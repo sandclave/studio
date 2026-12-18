@@ -964,6 +964,38 @@ function effectiveMaxTokens(p: OpenAIRequestParams): number {
 }
 ```
 
+### `ChatClient`
+
+客户端提供的提示可用于分配任务。请通过渠道验证调用方身份。
+
+| 字段 | 含义 |
+| --- | --- |
+| `name` | `openai`, `anthropic`, `opencode`, `zcode`, `claude-code` |
+| `protocol` | `chat.completions`, `messages` |
+| `purpose` | `main`, `auxiliary`, `compaction`, `subagent`, `workflow` |
+| `sessionId` | 可选，解析后的会话 ID |
+| `agentId` | 可选，客户端子智能体 ID |
+
+```ts
+function isSubagent(client: ChatClient) {
+  return client.purpose === "subagent";
+}
+```
+
+### `ChatRequest`
+
+在 [OpenAIRequest](#openairequest) 的基础上增加标准化的客户端描述。
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `client` | `ChatClient` | 本轮的路由提示 |
+
+```ts
+function clientName(req: ChatRequest) {
+  return req.client.name;
+}
+```
+
 ### `OpenAIRequest`
 
 由 [`openai.request`](ops-reference.md#openairequest) 返回的只读入站 OpenAI 兼容请求对象。
@@ -2841,6 +2873,7 @@ function useRouterGlobals(g: RouterGlobals): void {
 | `credential` | `{ get }` | 是 | 白名单引擎凭据读取（见 [credential](ops-reference.md#credential)）。 |
 | `mail` | `{ imap_fetch, smtp_send }` | 是 | IMAP 收信与 SMTP 发信（见 [mail](ops-reference.md#mail)）。 |
 | `llm` | `{ chat, forward, embed, rerank, decide, stream }` | 是 | 对话、流式、透传、嵌入、重排与决策（见 [llm](ops-reference.md#llm)）。 |
+| `chat` | `{ request }` | 是 | [chat.request](ops-reference.md#chatrequest) |
 | `openai` | `{ request }` | 是 | `openai.request`（见 [openai](ops-reference.md#openai)）。 |
 | `files` | `{ put, meta, read, grep, patch, list, projects, delete, commit, checkout, scratch }` | 是 | 项目文件树、提交快照与 `files.scratch`（见 [files](ops-reference.md#files)）。 |
 

@@ -28,8 +28,8 @@ export interface GeneratedInterfaceField {
 
 export const AF_DTS_METADATA = {
   "source": "api/ts/af.d.ts",
-  "revision": "f0d9567733fc",
-  "sha256": "0b09b9f67bfd25711ae26a62b654c73a2aa7e23724a4b4f2568a37b0db084efe"
+  "revision": "8f285009a711",
+  "sha256": "6a7c99108f256a0746da8a9ecb900c5fe563e803ad12610e21631e5b352ce872"
 } as const
 
 export const GENERATED_API: Record<string, GeneratedApiEntry> = {
@@ -279,6 +279,21 @@ export const GENERATED_API: Record<string, GeneratedApiEntry> = {
     ],
     "returnType": "BrowserOKResult",
     "doc": "Blocking op (requires `\"net.browser\"`): waits until selector satisfies state."
+  },
+  "chat": {
+    "path": "chat",
+    "kind": "table",
+    "signature": "chat"
+  },
+  "chat.request": {
+    "path": "chat.request",
+    "kind": "function",
+    "signature": "chat.request(): ChatRequest",
+    "overloads": [
+      "chat.request(): ChatRequest"
+    ],
+    "returnType": "ChatRequest",
+    "doc": "Returns the current normalized chat or Messages request (requires \"llm.chat\", 4 MiB limit)."
   },
   "credential": {
     "path": "credential",
@@ -568,7 +583,7 @@ export const GENERATED_API: Record<string, GeneratedApiEntry> = {
       "llm.forward(opts?: LLMForwardOpts): ChatResponse"
     ],
     "returnType": "ChatResponse",
-    "doc": "Blocking op (requires `\"llm.chat\"`): forwards the current OpenAI-channel request (sampling options under `opts.params`)."
+    "doc": "Blocking op (requires `\"llm.chat\"`): forwards the current normalized chat request (sampling options under `opts.params`)."
   },
   "llm.rerank": {
     "path": "llm.rerank",
@@ -748,11 +763,11 @@ export const GENERATED_API: Record<string, GeneratedApiEntry> = {
   "openai.request": {
     "path": "openai.request",
     "kind": "function",
-    "signature": "openai.request(): OpenAIRequest",
+    "signature": "openai.request(): ChatRequest",
     "overloads": [
-      "openai.request(): OpenAIRequest"
+      "openai.request(): ChatRequest"
     ],
-    "returnType": "OpenAIRequest",
+    "returnType": "ChatRequest",
     "doc": "Inline op (requires `\"llm.chat\"`): returns the current OpenAI-channel request (refused above 4 MiB)."
   },
   "os": {
@@ -1461,7 +1476,9 @@ export const GENERATED_EXPORTED_TYPES: readonly string[] = [
   "BrowserScreenshotResult",
   "BrowserTypeOpts",
   "BrowserWaitOpts",
+  "ChatClient",
   "ChatMessage",
+  "ChatRequest",
   "ChatResponse",
   "CredentialResult",
   "DecisionAnswer",
@@ -2218,6 +2235,33 @@ export const GENERATED_INTERFACES: Record<string, readonly GeneratedInterfaceFie
       "optional": true
     }
   ],
+  "ChatClient": [
+    {
+      "name": "name",
+      "type": "\"openai\" | \"anthropic\" | \"opencode\" | \"zcode\" | \"claude-code\"",
+      "optional": false
+    },
+    {
+      "name": "protocol",
+      "type": "\"chat.completions\" | \"messages\"",
+      "optional": false
+    },
+    {
+      "name": "purpose",
+      "type": "\"main\" | \"subagent\" | \"workflow\" | \"auxiliary\" | \"compaction\"",
+      "optional": false
+    },
+    {
+      "name": "sessionId",
+      "type": "string",
+      "optional": true
+    },
+    {
+      "name": "agentId",
+      "type": "string",
+      "optional": true
+    }
+  ],
   "ChatMessage": [
     {
       "name": "role",
@@ -2253,6 +2297,13 @@ export const GENERATED_INTERFACES: Record<string, readonly GeneratedInterfaceFie
       "name": "thinking_blocks",
       "type": "Array<Record<string, unknown>>",
       "optional": true
+    }
+  ],
+  "ChatRequest": [
+    {
+      "name": "client",
+      "type": "ChatClient",
+      "optional": false
     }
   ],
   "ChatResponse": [
@@ -4164,12 +4215,17 @@ export const GENERATED_INTERFACES: Record<string, readonly GeneratedInterfaceFie
     },
     {
       "name": "llm",
-      "type": "{ /** Blocking op (requires `\"llm.chat\"`): runs one chat completion call. */ chat(messages: ChatMessage[], opts?: LLMChatOpts): ChatResponse; /** Blocking op (requires `\"llm.chat\"`): forwards the current OpenAI-channel request (sampling options under `opts.params`). */ forward(opts?: LLMForwardOpts): ChatResponse; /** Blocking op (requires `\"llm.chat\"`): generates embeddings for text and/or media parts. */ embed(inputs: string | MediaPart | Array<string | MediaPart>, opts?: LLMEmbedOpts): LLMEmbedResult; /** Blocking op (requires `\"llm.chat\"`): reranks documents (0-based indices). */ rerank(query: string, documents: string[], opts?: LLMRerankOpts): LLMRerankResult; /** Blocking op (requires `\"llm.chat\"`): evaluates closed-set boolean, choice, or score questions. */ decide(input: string | MediaPart | MediaPart[] | Record<string, unknown>, questions: Record<string, DecisionQuestion> | Array<DecisionQuestion & { name: string }>, opts?: LLMDecideOpts,): DecisionResponse; /** Blocking op (requires `\"llm.chat\"`): returns an ES6 iterable yielding `string` text deltas. */ stream(messages: ChatMessage[], opts?: LLMChatOpts): LLMStream; }",
+      "type": "{ /** Blocking op (requires `\"llm.chat\"`): runs one chat completion call. */ chat(messages: ChatMessage[], opts?: LLMChatOpts): ChatResponse; /** Blocking op (requires `\"llm.chat\"`): forwards the current normalized chat request (sampling options under `opts.params`). */ forward(opts?: LLMForwardOpts): ChatResponse; /** Blocking op (requires `\"llm.chat\"`): generates embeddings for text and/or media parts. */ embed(inputs: string | MediaPart | Array<string | MediaPart>, opts?: LLMEmbedOpts): LLMEmbedResult; /** Blocking op (requires `\"llm.chat\"`): reranks documents (0-based indices). */ rerank(query: string, documents: string[], opts?: LLMRerankOpts): LLMRerankResult; /** Blocking op (requires `\"llm.chat\"`): evaluates closed-set boolean, choice, or score questions. */ decide(input: string | MediaPart | MediaPart[] | Record<string, unknown>, questions: Record<string, DecisionQuestion> | Array<DecisionQuestion & { name: string }>, opts?: LLMDecideOpts,): DecisionResponse; /** Blocking op (requires `\"llm.chat\"`): returns an ES6 iterable yielding `string` text deltas. */ stream(messages: ChatMessage[], opts?: LLMChatOpts): LLMStream; }",
+      "optional": false
+    },
+    {
+      "name": "chat",
+      "type": "{ /** Returns the current normalized chat or Messages request (requires \"llm.chat\", 4 MiB limit). */ request(): ChatRequest; }",
       "optional": false
     },
     {
       "name": "openai",
-      "type": "{ /** Inline op (requires `\"llm.chat\"`): returns the current OpenAI-channel request (refused above 4 MiB). */ request(): OpenAIRequest; }",
+      "type": "{ /** Inline op (requires `\"llm.chat\"`): returns the current OpenAI-channel request (refused above 4 MiB). */ request(): ChatRequest; }",
       "optional": false
     },
     {

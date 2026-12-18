@@ -23,18 +23,22 @@ const base: Channel = {
   live: true,
 }
 
-describe('openai channel form', () => {
+describe('LLM API channel form', () => {
   it('starts a new channel on shared-key auth and the metadata journal', () => {
     const f = formFor(null, ['coder'])
+    expect(CHANNEL_TYPES).toContain('chat')
+    expect(CHANNEL_TYPES).not.toContain('openai')
+    expect(f.protocols).toEqual(['openai', 'anthropic'])
     expect(f.auth).toBe('key')
     expect(f.journal).toBe('metadata')
   })
 
   it('builds a draft with the agent list and no single agent', () => {
-    const f = { ...formFor(null, ['coder']), name: 'compat', type: 'openai', agents: 'coder, helper', keys: '${COMPAT_API_KEY}', maxRequestBytes: '1048576', exposeReasoning: true, timeout: '90s' }
+    const f = { ...formFor(null, ['coder']), name: 'compat', type: 'chat', agents: 'coder, helper', keys: '${COMPAT_API_KEY}', maxRequestBytes: '1048576', exposeReasoning: true, timeout: '90s' }
     expect(buildDraft(f).draft).toEqual({
       name: 'compat',
-      type: 'openai',
+      type: 'chat',
+      protocols: ['openai', 'anthropic'],
       agent: '',
       agents: ['coder', 'helper'],
       auth: 'key',
@@ -63,7 +67,19 @@ describe('openai channel form', () => {
     expect(f.auth).toBe('user_token')
     // The file states no journal: a blank draft keeps whatever is stored.
     expect(f.journal).toBe('')
-    expect(buildDraft(f).draft).toEqual({ name: 'compat', type: 'openai', agent: '', path: '/v1/', agents: ['coder'], auth: 'user_token' })
+    expect(buildDraft(f).draft).toEqual({ name: 'compat', type: 'chat', protocols: ['openai', 'anthropic'], agent: '', path: '/v1/', agents: ['coder'], auth: 'user_token' })
+  })
+
+  it('keeps a restricted protocol list on edit and rejects an empty selection', () => {
+    for (const type of ['chat', 'openai']) {
+      const f = formFor({ ...base, type, protocols: ['anthropic'], agents: ['coder'], auth: 'key', has_keys: true }, ['coder'])
+      expect(f.type).toBe('chat')
+      const draft = buildDraft(f).draft
+      expect(draft?.protocols).toEqual(['anthropic'])
+      expect(draft?.keys).toBeUndefined()
+      expect(buildDraft({ ...f, protocols: [] }).error).toBe('Choose at least one protocol.')
+      expect(buildDraft({ ...f, type: 'webhook', agent: 'coder' }).draft?.protocols).toBeUndefined()
+    }
   })
 
   it('names the stored key references without their values', () => {

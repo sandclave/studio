@@ -596,11 +596,24 @@ function classifyTicket(body: string): string {
 }
 ```
 
+## `chat`
+
+### `chat.request`
+
+Read the current [ChatRequest](types-reference.md#chatrequest) after `session.inbox()`. Both wire formats use the same `llm.chat` capability and 4 MiB limit. The `openai.request` alias shares this host operation, including its trace and mock name.
+
+```ts
+function isMaintenance(): boolean {
+  const { purpose } = chat.request().client;
+  return purpose === "auxiliary" || purpose === "compaction";
+}
+```
+
 ## `openai`
 
 ### `openai.request`
 
-- **Signature**: `openai.request(): OpenAIRequest` — [OpenAIRequest](types-reference.md#openairequest)
+- **Signature**: `openai.request(): ChatRequest` — [ChatRequest](types-reference.md#chatrequest)
 - **Capability**: `llm.chat` · **Execution**: inline
 
 Returns the current OpenAI-compatible channel request as structured JSON data. Refused if the serialized request exceeds 4 MiB (use `llm.forward()` directly instead).

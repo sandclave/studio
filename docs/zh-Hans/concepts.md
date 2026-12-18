@@ -6,7 +6,7 @@
 
 ## 跟踪一条消息
 
-1. **渠道**接收消息。开发时可以在调试台发送消息。对外提供服务时，可以使用 Webhook 或 [OpenAI 兼容 API](openai-api.md) 作为渠道。
+1. **渠道**接收消息。开发时可以在调试台发送消息。对外提供服务时，可以使用 Webhook 或 [大模型 API](openai-api.md) 作为渠道。
 2. **路由器**选择会话键。智能体和会话键共同标识一个**会话**。在调试台新建对话就会开启独立会话。
 3. **循环**通过 [`session.inbox()`](ops-reference.md#sessioninbox) 收到消息。这个 TypeScript 函数决定直接回复、调用模型、使用工具，还是跳过本轮。
 4. **运行时**检查权限并执行请求的操作。[`session.send()`](ops-reference.md#sessionsend) 通过当前渠道回复。随后循环可以继续等待下一条消息。

@@ -237,7 +237,7 @@ into an undefined-property error.
 
 | Capability | Gates |
 |---|---|
-| `llm.chat` | `llm.chat`, `llm.stream`, `llm.forward`, `llm.decide`, `llm.embed`, `llm.rerank`, `openai.request` |
+| `llm.chat` | `llm.chat`, `llm.stream`, `llm.forward`, `llm.decide`, `llm.embed`, `llm.rerank`, `chat.request` |
 | `memory` | `memory.*`, `store.*` |
 | `tools` | `tools.list`, `tools.run` (declared tools follow visibility rules) |
 | `agent.send` | `agent.send` (`agent.reply` is authorized by request ownership, `agent.list` is contact-scoped and ungated) |
@@ -323,15 +323,18 @@ first message and kept. `kind: "ephemeral"` gives the message a session of its
 own that serves exactly one turn and is gone: it takes no lease, writes no inbox
 row and its id is never retired, so it is the right choice for stateless
 traffic. Give it a key that is unique per request; the built-in handler does
-this for the [OpenAI-compatible channel](openai-api.md):
+this for the [LLM API channel](openai-api.md):
 
 ```ts
 if (msg.payload && msg.payload.api === "openai.chat") {
   const conv = msg.payload.conversation_id;
   if (conv !== null && conv !== undefined && conv !== "") {
+    const client = msg.payload.client;
+    const key = [msg.channel || "?", msg.from, String(conv)];
+    if (client && client.name !== "openai") key.push(client.name, client.purpose, client.agentId || "");
     af.op({
       type: "deliver", agent: item.agent, message: msg,
-      key: "conv:" + msg.channel + ":" + String(conv),
+      key: "conv:" + JSON.stringify(key),
     });
   } else {
     af.op({
@@ -348,7 +351,7 @@ the example above does for chat channels, would be a mistake on a channel with a
 shared key: every caller has the same sender, so they would all share one
 session. A handler that takes a message and does not deliver it before asking
 for the next one has dropped it; a channel that is waiting on the request (the
-OpenAI-compatible channel) answers 503 at once.
+LLM API channel) answers 503 at once.
 
 A route handler may call only `inbox`, `deliver`, `router.state.*`,
 `runtime.triggers`, `json`, `af`, and `log`; everything else is refused by name. It cannot

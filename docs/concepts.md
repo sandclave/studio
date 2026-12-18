@@ -6,7 +6,7 @@ To follow along, open the [file reader example](loops.md#let-one-branch-read-a-f
 
 ## Follow a message
 
-1. A **channel** receives the message. Playground is a convenient way to send one during development. For external clients, a webhook or the [OpenAI-compatible API](openai-api.md) can serve as the channel.
+1. A **channel** receives the message. Playground is a convenient way to send one during development. For external clients, a webhook or the [LLM API](openai-api.md) can serve as the channel.
 2. The **router** chooses a session key. The agent and key identify the **session**. In Playground, a new thread starts a separate conversation.
 3. The **loop** receives the message through [`session.inbox()`](ops-reference.md#sessioninbox). This TypeScript function decides whether to answer directly, call a model, use a tool or skip the turn.
 4. The **runtime** checks permissions and performs the requested operations. [`session.send()`](ops-reference.md#sessionsend) replies through the active channel. The loop can then wait for the next message.

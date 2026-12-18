@@ -201,6 +201,8 @@ export const TS_TYPE_WORDS: ReadonlySet<string> = new Set([
   'MemoryRouteTarget',
   'Message',
   'OSDateFields',
+  'ChatClient',
+  'ChatRequest',
   'OpenAIRequest',
   'OpenAIRequestParams',
   'Provenance',

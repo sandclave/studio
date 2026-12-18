@@ -200,7 +200,7 @@ files.scratch.list();
 
 | 能力 | 门控 |
 |---|---|
-| `llm.chat` | `llm.chat`、`llm.stream`、`llm.forward`、`llm.decide`、`llm.embed`、`llm.rerank`、`openai.request` |
+| `llm.chat` | `llm.chat`、`llm.stream`、`llm.forward`、`llm.decide`、`llm.embed`、`llm.rerank`、`chat.request` |
 | `memory` | `memory.*`、`store.*` |
 | `tools` | `tools.list`、`tools.run`（声明的工具遵循可见性规则） |
 | `agent.send` | `agent.send`（`agent.reply` 由请求归属授权，`agent.list` 按联系范围且不受门控） |
@@ -268,15 +268,18 @@ function loop() {
 }
 ```
 
-`deliver` 接受 `{ type: "deliver", agent, key, message, identity_group?, kind? }`。不给 `kind` 时，消息进入 `key` 对应的对话会话，首次消息时创建并一直保留。`kind: "ephemeral"` 给消息一个属于自己的会话，只服务一轮就消失：不占租约、不写收件箱行、ID 永不回收，所以它是无状态流量的正确选择。给它一个每次请求都唯一的键；内置处理器为 [OpenAI 兼容渠道](openai-api.md)就是这么做的：
+`deliver` 接受 `{ type: "deliver", agent, key, message, identity_group?, kind? }`。不给 `kind` 时，消息进入 `key` 对应的对话会话，首次消息时创建并一直保留。`kind: "ephemeral"` 给消息一个属于自己的会话，只服务一轮就消失：不占租约、不写收件箱行、ID 永不回收，所以它是无状态流量的正确选择。给它一个每次请求都唯一的键；内置处理器为 [大模型 API 渠道](openai-api.md)就是这么做的：
 
 ```ts
 if (msg.payload && msg.payload.api === "openai.chat") {
   const conv = msg.payload.conversation_id;
   if (conv !== null && conv !== undefined && conv !== "") {
+    const client = msg.payload.client;
+    const key = [msg.channel || "?", msg.from, String(conv)];
+    if (client && client.name !== "openai") key.push(client.name, client.purpose, client.agentId || "");
     af.op({
       type: "deliver", agent: item.agent, message: msg,
-      key: "conv:" + msg.channel + ":" + String(conv),
+      key: "conv:" + JSON.stringify(key),
     });
   } else {
     af.op({
@@ -287,6 +290,6 @@ if (msg.payload && msg.payload.api === "openai.chat") {
 }
 ```
 
-未知的 `kind` 会被拒绝，消息不会投递；ephemeral 投递也不能携带 `identity_group`。像上面示例给聊天渠道那样用 `msg.from` 给这类请求分键，在共享密钥的渠道上是个错误：所有调用方都是同一个发送者，于是会共用一个会话。拿了消息却在取下一条之前没投递的处理器，等于把它丢了；正在等这个请求的渠道（OpenAI 兼容渠道）会立刻回 503。
+未知的 `kind` 会被拒绝，消息不会投递；ephemeral 投递也不能携带 `identity_group`。像上面示例给聊天渠道那样用 `msg.from` 给这类请求分键，在共享密钥的渠道上是个错误：所有调用方都是同一个发送者，于是会共用一个会话。拿了消息却在取下一条之前没投递的处理器，等于把它丢了；正在等这个请求的渠道（大模型 API 渠道）会立刻回 503。
 
 路由处理器只能调 `inbox`、`deliver`、`router.state.*`、`runtime.triggers`、`json`、`af` 和 `log`；其他一律按名称拒绝。它不能发渠道回复，也不能调模型 —— 它负责路由，干活的是会话循环。`router.state` 是持久的、部署范围的状态（每个键默认 30 天 TTL），用于放聊天的路由模式这类东西。默认的 `per_chat` 处理器还实现了 `/group <uuid>` / `/personal` 切换，由引擎校验提议的成员关系；产品想要不同策略就整体替换处理器，但引擎侧的校验不是可选项。

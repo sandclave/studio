@@ -1,11 +1,11 @@
 // Channel helpers shared by the list and the editor: titles, the form model
 // and the draft the API takes. The rules mirror build() in the desktop app's
 // channels.go so both clients send the same thing.
-import type { Channel, ChannelDraft } from '@/api/types'
+import type { Channel, ChannelDraft, ChatProtocol } from '@/api/types'
 import { splitList } from '@/lib/format'
 import { t } from '@/i18n'
 
-export const CHANNEL_TYPES = ['webhook', 'telegram', 'qq', 'feishu', 'wecom', 'discord', 'slack', 'onebot11', 'onebot12', 'email', 'github', 'openai']
+export const CHANNEL_TYPES = ['webhook', 'telegram', 'qq', 'feishu', 'wecom', 'discord', 'slack', 'onebot11', 'onebot12', 'email', 'github', 'chat']
 export const TELEGRAM_MODES = ['polling', 'webhook', 'auto']
 export const QQ_MODES = ['websocket', 'webhook']
 export const FEISHU_MODES = ['websocket', 'webhook']
@@ -55,10 +55,24 @@ export const ONEBOT12_SCENES = [
   { id: 'channel_all', labelKey: 'channels.scene.onebotChannelAll' },
 ]
 export const ONEBOT12_DEFAULT_SCENES = ['private', 'group', 'channel']
-export const OPENAI_AUTH_MODES = ['key', 'user_token', 'none']
+export const CHAT_PROTOCOLS: ChatProtocol[] = ['openai', 'anthropic']
+export const PROTOCOL_LABELS: Record<ChatProtocol, string> = {
+  openai: 'OpenAI Chat Completions',
+  anthropic: 'Anthropic Messages',
+}
+
+export function isChat(type: string): boolean {
+  return type === 'chat' || type === 'openai'
+}
+
+export function channelTypeLabel(type: string): string {
+  return isChat(type) ? t('channels.type.chat') : type
+}
+
+export const CHAT_AUTH_MODES = ['key', 'user_token', 'none']
 export const JOURNAL_MODES = ['metadata', 'full', 'off']
 
-/** The agents a channel routes to: an openai channel may expose several. */
+/** The agents a channel routes to: a chat channel may expose several. */
 export function channelAgents(ch: Channel): string {
   const agents = ch.agents ?? []
   return agents.length > 0 ? agents.join(', ') : ch.agent
@@ -98,7 +112,8 @@ export interface ChannelForm {
   async: boolean
   mediaAllow: string
   mediaMax: string
-  // openai
+  // chat
+  protocols: ChatProtocol[]
   agents: string
   auth: string
   keys: string
@@ -168,6 +183,7 @@ export function formFor(existing: Channel | null, agents: string[], virtualCell 
     mediaAllow: '',
     mediaMax: '',
     agents: '',
+    protocols: [...CHAT_PROTOCOLS],
     auth: 'key',
     keys: '',
     clearKeys: false,
@@ -215,18 +231,18 @@ export function formFor(existing: Channel | null, agents: string[], virtualCell 
     allowDomains: '',
   }
   if (!existing) return form
-  // A file may use the agent: shorthand for an openai channel's single agent.
+  // A file may use the agent: shorthand for a chat channel's single agent.
   // Without the fallback the list would open empty and saving the form
   // unchanged would be refused for having no agents.
   const exposed = existing.agents ?? []
-  const agentList = exposed.length > 0 ? exposed.join(', ') : existing.type === 'openai' ? (existing.agent ?? '') : ''
+  const agentList = exposed.length > 0 ? exposed.join(', ') : isChat(existing.type) ? (existing.agent ?? '') : ''
   // Optional fields are omitted on the wire when empty, hence the fallbacks.
   // A type, agent or mode the form cannot offer is left unselected so saving
   // asks for a choice instead of silently picking one.
   return {
     ...form,
     name: existing.name ?? '',
-    type: CHANNEL_TYPES.includes(existing.type) ? existing.type : '',
+    type: isChat(existing.type) ? 'chat' : CHANNEL_TYPES.includes(existing.type) ? existing.type : '',
     agent: agents.includes(existing.agent) ? existing.agent : '',
     path: existing.path ?? '',
     mode: virtualCell ? 'webhook' : TELEGRAM_MODES.includes(existing.mode) ? existing.mode : 'polling',
@@ -236,9 +252,10 @@ export function formFor(existing: Channel | null, agents: string[], virtualCell 
     mediaAllow: (existing.media_allow ?? []).join(', '),
     mediaMax: existing.media_max_bytes > 0 ? String(existing.media_max_bytes) : '',
     agents: agentList,
+    protocols: existing.protocols ?? form.protocols,
     // An auth or journal mode the file does not state stays unselected: the
     // runtime asks for an auth mode, and a blank journal keeps the stored one.
-    auth: OPENAI_AUTH_MODES.includes(existing.auth ?? '') ? (existing.auth as string) : '',
+    auth: CHAT_AUTH_MODES.includes(existing.auth ?? '') ? (existing.auth as string) : '',
     journal: JOURNAL_MODES.includes(existing.journal ?? '') ? (existing.journal as string) : '',
     maxRequestBytes: (existing.max_request_bytes ?? 0) > 0 ? String(existing.max_request_bytes) : '',
     exposeReasoning: existing.expose_reasoning ?? false,
@@ -291,7 +308,7 @@ export function formFor(existing: Channel | null, agents: string[], virtualCell 
   }
 }
 
-/** The placeholder of the write-only openai keys field. */
+/** The placeholder of the write-only chat keys field. */
 export function keysPlaceholder(existing: Channel | null): string {
   const refs = existing?.key_refs ?? []
   if (refs.length > 0) return t('channels.placeholder.keysStoredRefs', { refs: refs.join(', ') })
@@ -318,8 +335,8 @@ export function buildDraft(f: ChannelForm): DraftResult {
   const draft: ChannelDraft = { name: f.name.trim(), type: f.type, agent: f.agent }
   if (draft.name === '') return { error: t('channels.error.nameRequired') }
   if (draft.type === '') return { error: t('channels.chooseType') }
-  // An openai channel names its agents in a list of its own.
-  if (draft.type !== 'openai' && draft.agent === '') return { error: t('channels.chooseAgent') }
+  // A chat channel names its agents in a list of its own.
+  if (!isChat(draft.type) && draft.agent === '') return { error: t('channels.chooseAgent') }
 
   const path = f.path.trim()
   if (path) draft.path = path
@@ -499,7 +516,10 @@ export function buildDraft(f: ChannelForm): DraftResult {
       delete draft.path
       break
     }
+    case 'chat':
     case 'openai': {
+      if (!f.protocols.length) return { error: t('channels.error.protocols') }
+      draft.protocols = f.protocols
       draft.agent = ''
       const agents = splitList(f.agents)
       if (agents.length) draft.agents = agents

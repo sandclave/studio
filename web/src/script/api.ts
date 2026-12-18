@@ -101,7 +101,9 @@ export const API_META: Record<string, CuratedMeta> = {
   'llm.rerank': { capability: 'llm.chat', insert: 'rerank(${1:query}, ${2:documents})', yields: true },
   'llm.decide': { capability: 'llm.chat', insert: 'decide(${1:input}, ${2:questions})', yields: true },
 
-  // openai
+  // Chat Completions and Messages
+  chat: { summary: 'Read the normalized request and client routing hints.' },
+  'chat.request': { capability: 'llm.chat', insert: 'request()', yields: true },
   openai: { summary: 'The request behind the current OpenAI-compatible turn (read-only).' },
   'openai.request': { capability: 'llm.chat', insert: 'request()', yields: true },
 

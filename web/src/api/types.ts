@@ -347,14 +347,17 @@ export interface StudioProjectRequest {
   prompts?: string[]
 }
 
+export type ChatProtocol = 'openai' | 'anthropic'
+
 /** A gateway channel. Secrets are write-only: has_* says one is stored. */
 export interface Channel {
   index: number
   name: string
   type: string
   agent: string
-  /** The agents an openai channel exposes as model ids. */
+  /** The agents a chat channel exposes as model ids. */
   agents?: string[]
+  protocols?: ChatProtocol[]
   mode: string
   path: string
   timeout: string
@@ -378,7 +381,7 @@ export interface Channel {
   mark_seen?: boolean
   allow_from?: string[] | null
   allow_domains?: string[] | null
-  /** openai: how callers authenticate (key, user_token or none). */
+  /** chat: how callers authenticate (key, user_token or none). */
   auth?: string
   max_request_bytes?: number
   expose_reasoning?: boolean
@@ -402,7 +405,7 @@ export interface Channel {
   app_token_ref?: string
   password_ref?: string
   smtp_password_ref?: string
-  /** The ${ENV} / cred: references among an openai channel's keys. */
+  /** The ${ENV} / cred: references among a chat channel's keys. */
   key_refs?: string[]
   live: boolean
   source?: 'byo' | 'managed' | string
@@ -428,6 +431,7 @@ export interface ChannelDraft {
   type: string
   agent: string
   agents?: string[]
+  protocols?: ChatProtocol[]
   mode?: string
   path?: string
   token?: string

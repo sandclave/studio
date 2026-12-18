@@ -964,6 +964,38 @@ function effectiveMaxTokens(p: OpenAIRequestParams): number {
 }
 ```
 
+### `ChatClient`
+
+These client-supplied hints help route work. Authenticate the caller through the channel.
+
+| Field | Meaning |
+| --- | --- |
+| `name` | `openai`, `anthropic`, `opencode`, `zcode`, `claude-code` |
+| `protocol` | `chat.completions`, `messages` |
+| `purpose` | `main`, `auxiliary`, `compaction`, `subagent`, `workflow` |
+| `sessionId` | Optional resolved conversation ID |
+| `agentId` | Optional client subagent ID |
+
+```ts
+function isSubagent(client: ChatClient) {
+  return client.purpose === "subagent";
+}
+```
+
+### `ChatRequest`
+
+Extends [OpenAIRequest](#openairequest) with a normalized client description.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `client` | `ChatClient` | Routing hints for this turn |
+
+```ts
+function clientName(req: ChatRequest) {
+  return req.client.name;
+}
+```
+
 ### `OpenAIRequest`
 
 Read-only inbound OpenAI-compatible request returned by [`openai.request`](ops-reference.md#openairequest).
@@ -2841,6 +2873,7 @@ Complete Prelude v2 global namespace surface injected into agent loop VMs.
 | `credential` | `{ get }` | Yes | Allow-listed engine credentials (see [credential](ops-reference.md#credential)). |
 | `mail` | `{ imap_fetch, smtp_send }` | Yes | IMAP fetch & SMTP send (see [mail](ops-reference.md#mail)). |
 | `llm` | `{ chat, forward, embed, rerank, decide, stream }` | Yes | Chat, stream, forward, embed, rerank, decide (see [llm](ops-reference.md#llm)). |
+| `chat` | `{ request }` | Yes | [chat.request](ops-reference.md#chatrequest) |
 | `openai` | `{ request }` | Yes | `openai.request` (see [openai](ops-reference.md#openai)). |
 | `files` | `{ put, meta, read, grep, patch, list, projects, delete, commit, checkout, scratch }` | Yes | Project trees, commits, and `files.scratch` (see [files](ops-reference.md#files)). |
 
