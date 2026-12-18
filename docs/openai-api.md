@@ -2,7 +2,7 @@
 
 Connect a Chat Completions client to a Sandclave agent. The client uses the gateway’s `/v1` URL, an API key and the **agent name** in the `model` field. The agent chooses the upstream model.
 
-- To keep the client’s messages and tools, use the [pass-through loop](#the-pass-through-loop). The default route gives each request a separate session.
+- To keep the client’s messages and tools, use the [pass-through loop](#the-pass-through-loop). The default route groups requests that share a conversation ID, including OpenCode sessions.
 - To change the prompt or handle tools in Sandclave, [write your own loop](#writing-your-own-loop). Check [session routing](#sessions) before adding history.
 - For a failing request, compare the [request fields](#requests), [error response](#responses-and-errors) and [compatibility limits](#compatibility).
 
@@ -92,7 +92,8 @@ per-user limits below do not apply to it. The request's `user` field and
 | `tools`, `tool_choice`, `parallel_tool_calls` | Forwarded to the model. **Never executed** by Sandclave: the model's tool calls are returned, and the client sends results back on its next request |
 | `temperature`, `top_p`, `max_tokens`, `max_completion_tokens`, `stop`, `seed`, `response_format` | Forwarded where the agent's provider supports them (see [Providers](#providers)) |
 | `n` | Only 1; anything larger is 400 |
-| `user`, `metadata` | Passed to the loop as untrusted data. `metadata.conversation_id`, or the `X-Sandclave-Conversation` header, asks for a conversation session |
+| `user`, `metadata` | Passed to the loop as untrusted data |
+| `X-Sandclave-Conversation`, `metadata.conversation_id`, `x-opencode-session-id` | Select a [conversation](#sessions) |
 | `Idempotency-Key` header | See [Sessions](#sessions) |
 | anything else | Accepted and ignored |
 
@@ -149,10 +150,19 @@ logged.
 
 ## Sessions
 
-The built-in route handler (`plugin:per_chat`) gives an OpenAI request a session
-of its own: an **ephemeral** session that serves exactly one turn and is gone.
-Its key is unique per request, so it takes no lease, writes no inbox row and is
-never retired.
+**OpenCode** can connect directly through its OpenAI-compatible provider. Set the base URL to the gateway’s `/v1`, supply the channel key and select the exposed agent as the model. OpenCode sends `x-opencode-session-id` automatically. Tool results return to the same Sandclave session as the request that produced the call.
+
+The built-in `plugin:per_chat` route uses the first nonblank string in this order:
+
+1. `X-Sandclave-Conversation` header
+2. `metadata.conversation_id` in the request body
+3. `x-opencode-session-id` header
+
+The loop receives the selected ID in `msg.payload.conversation_id`. Treat it as untrusted input. Sessions are scoped to the agent, channel and caller. Anyone sharing an API key shares a caller identity, and `auth: none` gives everyone the same anonymous identity. Use `auth: user_token` for per-user isolation.
+
+OpenCode can reuse the same ID for auxiliary requests such as generating a title. Handle those separately in your loop before updating conversation memory. Match tool results against the pending tool call ID.
+
+Without a conversation ID, each request gets an **ephemeral** session that ends after one turn.
 
 Concurrent ephemeral sessions are limited per user
 (`runtime.limits.ephemeral_per_tenant`, default 16, `0` disables), separately
@@ -160,18 +170,7 @@ from conversation sessions. The limit needs a user, so it applies with
 `auth: user_token`; with `auth: key` or `none` there is no per-caller limit, and
 a shared key should sit behind a rate limiter of your own.
 
-A client that wants a conversation opts in with `metadata.conversation_id` or
-the `X-Sandclave-Conversation` header. That routes to a normal keyed session,
-keyed by the channel and the conversation id. The id is client-chosen and not
-scoped to the caller: with a shared key, two callers who send the same id share
-the session.
-
-`Idempotency-Key` is honoured for a request that is still running: a retry with
-the same key, from the same caller, with the same body, joins the running turn
-and receives the whole answer (a stream is replayed from its first chunk). A
-retry after the turn finished is a new turn, as is the same key with a different
-body or from a different caller. The message id is derived from the key (a hash,
-never the header itself); the request id is new for every turn.
+`Idempotency-Key` lets a retry join an in-flight turn on the same instance when the caller, conversation ID, key and request body all match. A joined stream replays from its first chunk. A retry after completion starts a new turn.
 
 A client disconnect ends the request; when nobody is left listening to an
 ephemeral session the engine stops it, so no more tokens are spent on an answer
@@ -190,7 +189,7 @@ the message carries metadata and a handle:
   request_id: "…", request_ref: "…",
   model: "coder", stream: true,
   message_count: 12, has_tools: true, bytes: 48211,
-  conversation_id: null,          // from header or metadata, untrusted
+  conversation_id: "ses_123",     // omitted for ephemeral requests
   user: "…", metadata: { … },   // untrusted
 }
 ```

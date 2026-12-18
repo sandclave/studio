@@ -2,7 +2,7 @@
 
 将兼容 Chat Completions 的客户端连接到 Sandclave 智能体。客户端使用网关的 `/v1` 地址和 API 密钥，在 `model` 字段填入**智能体名称**。上游模型由智能体选择。
 
-- 要沿用客户端的消息和工具，使用[透传循环](#the-pass-through-loop)。默认路由为每次请求创建独立会话。
+- 要沿用客户端的消息和工具，使用[透传循环](#the-pass-through-loop)。默认路由按对话 ID 归并请求，也支持 OpenCode 会话。
 - 要改写提示词或在 Sandclave 内处理工具，可以[编写自己的循环](#writing-your-own-loop)。添加历史记录前先检查[会话路由](#sessions)。
 - 请求失败时，对照[请求字段](#requests)、[错误响应](#responses-and-errors)和[兼容性限制](#compatibility)排查。
 
@@ -87,7 +87,8 @@ gateway:
 | `tools`、`tool_choice`、`parallel_tool_calls` | 转发给模型。Sandclave **绝不执行**：模型的工具调用会原样返回，客户端在下一个请求里把结果送回来 |
 | `temperature`、`top_p`、`max_tokens`、`max_completion_tokens`、`stop`、`seed`、`response_format` | 智能体的提供商支持就转发（见[提供商](#providers)） |
 | `n` | 只支持 1；更大的值返回 400 |
-| `user`、`metadata` | 作为不可信数据传给循环。`metadata.conversation_id` 或 `X-Sandclave-Conversation` 请求头可以要求一个对话会话 |
+| `user`、`metadata` | 作为不可信数据传给循环 |
+| `X-Sandclave-Conversation`、`metadata.conversation_id`、`x-opencode-session-id` | 选择[对话会话](#sessions) |
 | `Idempotency-Key` 请求头 | 见[会话](#sessions) |
 | 其他 | 接受并忽略 |
 
@@ -125,13 +126,23 @@ gateway:
 
 ## 会话
 
-内置路由处理器（`plugin:per_chat`）给每个 OpenAI 请求一个自己的会话：一个**短暂**会话，服务恰好一轮就消失。它的键每次请求都不同，所以不占租约、不写收件箱行，也永远不会被回收。
+**OpenCode** 可以通过 OpenAI 兼容提供商直接连接 Sandclave。把基础 URL 设为网关的 `/v1` 地址，填入渠道密钥，再选择对外暴露的智能体作为模型。OpenCode 会自动发送 `x-opencode-session-id`，工具执行结果会回到发起调用的 Sandclave 会话。
+
+内置路由 `plugin:per_chat` 按以下顺序选取第一个去掉首尾空白后非空的字符串：
+
+1. 请求头 `X-Sandclave-Conversation`
+2. 请求体中的 `metadata.conversation_id`
+3. 请求头 `x-opencode-session-id`
+
+循环可以从 `msg.payload.conversation_id` 读取选中的 ID。该值由客户端提供，应视为不可信输入。会话按智能体、渠道和调用方隔离。共用同一把 API 密钥的客户端具有相同的调用方身份，`auth: none` 下所有客户端共用匿名身份。需要按用户隔离时，请使用 `auth: user_token`。
+
+OpenCode 生成标题等辅助请求也可能携带同一个 ID。请在更新对话记忆前单独处理这些请求，并用待处理的工具调用 ID 核对返回结果。
+
+没有对话 ID 时，每个请求都会获得一个**短暂会话**，在一轮结束后退出。
 
 并发短暂会话按用户限制（`runtime.limits.ephemeral_per_tenant`，默认 16，`0` 关闭），与对话会话分开计算。这个限制需要用户，所以只在 `auth: user_token` 下生效；`auth: key` 或 `none` 没有按调用方的限制，共享密钥应该放在你自己的限流器后面。
 
-想要对话的客户端用 `metadata.conversation_id` 或 `X-Sandclave-Conversation` 请求头显式声明。这会路由到正常的具名会话，键由渠道和对话 ID 组成。ID 由客户端选择，不按调用方隔离：用共享密钥时，两个调用方发同一个 ID 就会共用同一个会话。
-
-`Idempotency-Key` 只对仍在运行的请求有效：同一调用方、同一请求体、同一键的重试会加入正在跑的那一轮，并收到完整答案（流式会从第一块重放）。一轮结束后的重试是新的一轮，换了请求体或换了调用方也是新的一轮。消息 ID 由键派生（哈希，绝不是请求头本身）；请求 ID 每轮都是新的。
+使用 `Idempotency-Key` 时，如果调用方、对话 ID、幂等键和请求体都相同，重试可以加入同一实例上仍在执行的那一轮。流式响应从第一块开始重放。该轮结束后再重试会开始新的一轮。
 
 客户端断开就结束请求；短暂会话没人听了，引擎就把它停掉，不会再把 Token 花在没人读的答案上。对话的轮次则会继续跑完。
 
@@ -147,7 +158,7 @@ gateway:
   request_id: "…", request_ref: "…",
   model: "coder", stream: true,
   message_count: 12, has_tools: true, bytes: 48211,
-  conversation_id: null,          // 来自请求头或 metadata，不受信任
+  conversation_id: "ses_123",     // 短暂会话省略此字段
   user: "…", metadata: { … },   // 不受信任
 }
 ```
