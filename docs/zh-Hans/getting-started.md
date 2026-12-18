@@ -2,6 +2,12 @@
 
 已有运行中的实例时，直接[连接 Studio](#connecting--using-studio)。首次在本机安装时，先按下文构建可执行文件，再[启动示例智能体](quick-start.md#start-the-runtime)。准备期间可以离线阅读文档。
 
+## Windows 便携版
+
+将 AMD64 或 ARM64 的 ZIP 解压到仅自己可写的文件夹，确认已安装 WebView2，再运行 `sandclave-studio-portable.exe`。请保留可执行文件旁的 `bundle/` 目录。
+
+移动文件夹前请停止本地工作区并退出 Studio。`Data` 包含工作区、设置和 WebView2 用户数据，请勿分享。运行时连接令牌只保存在当前窗口的内存中。重启 Studio 后需重新连接。便携版不会运行安装程序自动更新。升级前请备份 `Data`，然后将 EXE 和 `bundle/` 替换为新版 ZIP 中对应的文件。
+
 ## 本地工作区
 
 在 Studio 桌面版中选择**在本机启动**，即可创建 `personal`。打开工作区时，Studio 会启动内置的运行时。在试验场中向 `assistant` 发送 `/help`。初始工作区没有接入渠道，也不需要模型密钥。管理连接由桌面版维护，下方的 Webhook 和令牌步骤仅适用于独立服务器。
@@ -23,7 +29,7 @@ session.send(check.stdout || check.stderr);
 
 Studio 内置 Alpine 文件系统。
 
-- **Windows 和 macOS** — Studio 自带 [Microsandbox v0.8.5](https://github.com/superradcompany/microsandbox/releases/tag/v0.8.5) 和匹配的固件。首次使用本地工作区时，Studio 会在本地校验并解压这两个文件。运行器随 Studio 一起更新，启动本地 Shell 无需连接 GitHub。
+- **Windows 和 macOS** — Studio 自带 [Microsandbox v0.8.5](https://github.com/superradcompany/microsandbox/releases/tag/v0.8.5) 和匹配的固件。首次使用本地工作区时，Studio 会在本地校验并解压这两个文件。运行器随 Studio 一起更新，启动本地 Shell 无需连接 GitHub。在 macOS 上，请将 `.dmg` 中的 Studio 拖入“应用程序”文件夹。当前构建使用临时签名，未经 Apple 公证，从互联网下载的副本首次启动时可能被系统拦截。
 - **Linux** — 将文件名替换为实际下载的名称，执行 `sudo apt install ./sandclave-studio_<version>_<arch>.deb`。若 APT 找不到 `runsc`，请先按 [gVisor APT 指南](https://gvisor.dev/docs/user_guide/install/) 配置软件源。便携版需要另行安装 `runsc`。Studio 使用 `/usr/bin/runsc`。安装后请以普通用户身份运行 Studio。虚拟网卡在 gVisor 内创建，流量经过运行时的网络过滤器，无需 sudo 或访问宿主机的 `/dev/net/tun`。
 
 | 桌面系统 | 运行器 | 主机要求 |
@@ -34,7 +40,7 @@ Studio 内置 Alpine 文件系统。
 
 在**设置 → 本地工作区**查看当前工作区的状态。启动检查在启用公网过滤的沙箱中执行固定命令，不会访问网站。默认允许公网 TCP 和 DNS，阻止访问私有地址。启动失败后，Studio 会在同一沙箱中尝试离线启动。若两次均失败，工作区的其他功能仍可使用。Studio 不会在宿主机直接执行命令。请查看日志并重启运行时以重试。自定义 Shell 方案和远程工作节点保留原有配置。
 
-运行时启动时若检测到可用的 Nix 或 Nova-Nix，会自动启用 **Shell 软件包**。Windows 安装程序自带 Nova-Nix。ARM64 设备需要 Windows 11 的 x64 仿真支持。在运行 macOS 26 或更高版本的 Apple 芯片 Mac 上，Studio 自带原生 Nova-Nix，存储目录位于工作区内。如需使用已安装的 Nix，请设置 `runtime.sandbox.nix.backend: nix`。Linux 和较早版本的 macOS 使用宿主机的 [Nix](https://nixos.org/download/)。安装后请重启工作区。无需软件包的命令仍可在没有 Nix 的情况下运行。
+运行时启动时若检测到可用的 Nix 或 Nova-Nix，会自动启用 **Shell 软件包**。Windows 安装程序和便携 ZIP 自带 Nova-Nix。ARM64 设备需要 Windows 11 的 x64 仿真支持。在运行 macOS 26 或更高版本的 Apple 芯片 Mac 上，Studio 自带原生 Nova-Nix，存储目录位于工作区内。如需使用已安装的 Nix，请设置 `runtime.sandbox.nix.backend: nix`。Linux 和较早版本的 macOS 使用宿主机的 [Nix](https://nixos.org/download/)。安装后请重启工作区。无需软件包的命令仍可在没有 Nix 的情况下运行。
 
 在授予 `shell.exec` 权限的循环中，使用 `shell.run("hello", { packages: ["hello"] })` 测试。首次使用时，宿主机会下载所需的 Linux 软件包并缓存。将 `runtime.sandbox.nix.enabled` 设为 `false` 可关闭软件包解析。
 

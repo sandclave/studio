@@ -12,6 +12,8 @@ Build, test and debug TypeScript agents in a browser or desktop app. **Compose**
 
 ## Quick start
 
+**Windows portable** · Extract the matching `-portable.zip` into a private writable folder and run `sandclave-studio-portable.exe`. WebView2 is required. [Moving data and updating](docs/getting-started.md#windows-portable).
+
 **Desktop** · Open a [desktop build](https://github.com/sandclave/studio/releases) with **Local workspaces**. Keep the name `personal` and choose **Start locally**. In **Playground**, select `assistant` and send `/help`. This works without a model key. Choose a tool-capable model in the agent’s **Config** tab for live tasks. [Try editing the loop](#3-test-a-change-before-applying-it).
 
 Studio starts its bundled [Sandclave Runtime](https://github.com/sandclave/sandclave) on demand. Each workspace keeps its own files and SQLite database. **Settings → Local workspaces** lets you open another workspace, find its folder, view logs, stop it or keep it running with the window closed. For an existing runtime or the browser app, follow the steps below.

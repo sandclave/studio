@@ -76,13 +76,13 @@ From this directory, set `SANDCLAVE_DIR` to the Runtime checkout if it is outsid
 
 Bundled builds need `curl` and, for Windows or macOS targets, `tar`. [bundle-sandbox.mjs](../web/scripts/bundle-sandbox.mjs) verifies the Alpine root filesystem and caches inputs under `~/.cache/sandclave-studio`. No registry pull is needed when launching the sandbox.
 
-For Windows, the build verifies the pinned Nova-Nix x64 release archive and stages it in `desktop/bundle/nova-nix`. Cross-build hosts need `unzip`. Keep that directory beside the development executable under `bundle/`. NSIS installs the same tree for both architectures. Studio passes the absolute path to its child without changing the system PATH. Windows 11 on ARM uses x64 emulation for evaluation and selects ARM64 Linux packages.
+For Windows, the build verifies the pinned Nova-Nix x64 release archive and stages it in `desktop/bundle/nova-nix`. Cross-build hosts need `unzip`. Keep that directory beside the development executable under `bundle/`. Both the installer and portable ZIP ship this tree. Studio passes the absolute path to its child without changing the system PATH. Windows 11 on ARM uses x64 emulation for evaluation and selects ARM64 Linux packages.
 
 On Apple Silicon, both the installer and the update archive include the native Nova-Nix distribution in the app’s `Contents/Resources/nova-nix` directory. The build checks the upstream SHA-256 and signs both executables before signing the app. macOS 26 or newer runs the bundled evaluator with a private workspace store. No system Nix volume or daemon is needed. To use an existing Nix installation, set `runtime.sandbox.nix.backend: nix`.
 
 When `runtime.sandbox.nix.enabled` is omitted, the runtime checks the evaluator at startup. Setting it to `false` skips detection. On Linux and earlier macOS versions, use the host's [Nix installation](https://nixos.org/download/). The runtime checks PATH, user profiles and the default system profile. An explicit `runtime.sandbox.nix.nix_bin` takes precedence. To test package resolution with a working sandbox, run `SANDCLAVE_TEST_NIX=1 make test-bundled` on Linux or macOS.
 
-Windows setup and the macOS app (including its update archive) carry the original Microsandbox archive and notices under `bundle/microsandbox` or `Contents/Resources/microsandbox`. [microsandbox.json](microsandbox.json) pins each target, archive, runner and firmware. The desktop verifies the archive and extracts only the verified pair into a private runtime directory. No installer hook or network request is needed. Old per-user downloads are ignored. The optional `SANDCLAVE_TEST_MSB_ARCHIVES` test points to a directory containing upstream `microsandbox-<target>.tar.gz` files for all three targets.
+Windows setup, the Windows portable ZIP, and the macOS app (including its update archive) carry the original Microsandbox archive and notices under `bundle/microsandbox` or `Contents/Resources/microsandbox`. [microsandbox.json](microsandbox.json) pins each target, archive, runner and firmware. The desktop verifies the archive and extracts only the verified pair into a private runtime directory. No installer hook or network request is needed. Old per-user downloads are ignored. The optional `SANDCLAVE_TEST_MSB_ARCHIVES` test points to a directory containing upstream `microsandbox-<target>.tar.gz` files for all three targets.
 
 For distribution, run the following command at the repository root and offer the resulting tar alongside every installer and update archive. The [source guide](packaging/microsandbox-sources.md) describes the included Linux kernel, firmware, patches and build instructions. Update the pins, licenses, guide, release asset checks and notices together when changing versions.
 
@@ -105,13 +105,13 @@ On a supported machine with public HTTPS, run `SANDCLAVE_TEST_SHELL=1 make test-
 
 The build uses plain Go and the `bundled` tag. An unpaired Go development build remains a remote client. The bundle script checks the runtime declarations against the editor and builds for the selected OS and architecture. Updates replace the app and runtime together. Existing workspaces live outside the application.
 
-Windows releases publish only the AMD64 and ARM64 setup EXEs. The standalone executables from `make windows` are local build inputs. Users on older versions that look for standalone EXEs need to run the matching installer once.
+Windows releases include setup EXEs and portable ZIPs for AMD64 and ARM64. The ZIP contains a separate build linked with `-X main.distribution=portable`. It keeps the WebView2 profile and workspaces in `Data` beside the executable, skips legacy profile import and disables installer updates. The standalone executables from `make windows` use the standard profile. Users on older versions that look for standalone EXEs need to run the matching installer once.
 
 ### Rehearse a release
 
 1. Push the compatible Runtime commit first. Set `SANDCLAVE_RUNTIME_REF` to its full 40-character SHA. The commit must include the Runtime release check at `.github/test-gvisor.sh`.
 2. Run the [release workflow](../.github/workflows/release.yml) manually with a version such as `v0.1.0-rc.1`. A manual run can override the pin with `runtime_ref`. The same SHA is tested and bundled on every platform.
-3. Check the CI results, including the Runtime suite, gVisor limits, browser tests and paired workspace workflows. Download the eight packages, the Microsandbox source archive and `SHA256SUMS.txt` from the run. A manual run never publishes.
+3. Check the CI results, including the Runtime suite, gVisor limits, browser tests and paired workspace workflows. Download the ten packages, the Microsandbox source archive and `SHA256SUMS.txt` from the run. A manual run never publishes.
 4. Confirm the repository pin matches the rehearsed SHA before pushing a tag. A tag like `v0.1.0-rc.1` publishes a prerelease and leaves the latest stable release in place. A tag like `v0.1.0` publishes a stable release. Debian uses `0.1.0~rc.1` so the stable package upgrades the preview.
 
 ### Build and runtime requirements
@@ -141,8 +141,8 @@ Windows releases publish only the AMD64 and ARM64 setup EXEs. The standalone exe
 1. **macOS** has to be built and run on a Mac.
 2. **Packaging & signing.** Cross-platform packaging scripts live under
    `desktop/packaging/{windows,macos,linux}` and are wired into
-   `.github/workflows/release.yml` (Windows NSIS installer with WebView2
-   bootstrapper check, macOS `.pkg` installer and `.tar.gz` update archive, Linux `.deb` +
+   `.github/workflows/release.yml` (Windows portable ZIP and NSIS installer with WebView2
+   bootstrapper check, macOS drag-and-drop `.dmg` and `.tar.gz` update archive, Linux `.deb` +
    user-local `.tar.gz`, the Microsandbox source archive, plus `SHA256SUMS.txt` used by the built-in updater).
    Windows Authenticode signing and Apple Developer signing / notarisation are
    not configured yet (macOS builds use ad-hoc `codesign`).

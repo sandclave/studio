@@ -15,7 +15,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
@@ -46,6 +48,7 @@ var appIcon []byte
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
+var distribution = "standard"
 
 // onReadyHooks run once the page has loaded; only test builds add any.
 var onReadyHooks []func(context.Context)
@@ -80,7 +83,9 @@ func wantLinuxGPUPolicy() linux.WebviewGpuPolicy {
 }
 
 func main() {
-	cleanupOldUpdateFiles()
+	if distribution != "portable" {
+		cleanupOldUpdateFiles()
+	}
 
 	assets, err := fs.Sub(embedded, "frontend/dist")
 	if err != nil {
@@ -95,10 +100,21 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	instanceID := "dev.sandclave.studio"
+	if distribution == "portable" {
+		lockPath, err := portableDataPath(dataDir)
+		if err != nil {
+			log.Fatal(err)
+		}
+		instanceID += fmt.Sprintf(".portable.%x", sha256.Sum256([]byte(lockPath)))
+	}
 	state := loadWindowState(dataDir)
 	var ctx context.Context
 	var closing atomic.Bool
 	proxy := newProxy()
+	if distribution == "portable" {
+		proxy.desktop.secrets = nil
+	}
 	locals := newWorkspaces(dataDir)
 	proxy.desktop.workspaces = locals
 	var forceQuit atomic.Bool
@@ -172,7 +188,7 @@ func main() {
 		// A second launch brings the running window forward instead of
 		// opening another.
 		SingleInstanceLock: &options.SingleInstanceLock{
-			UniqueId: "dev.sandclave.studio",
+			UniqueId: instanceID,
 			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
 				if ctx == nil || closing.Load() {
 					return
