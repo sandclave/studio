@@ -245,7 +245,7 @@ export function formFor(existing: Channel | null, agents: string[], virtualCell 
     type: isChat(existing.type) ? 'chat' : CHANNEL_TYPES.includes(existing.type) ? existing.type : '',
     agent: agents.includes(existing.agent) ? existing.agent : '',
     path: existing.path ?? '',
-    mode: virtualCell ? 'webhook' : TELEGRAM_MODES.includes(existing.mode) ? existing.mode : 'polling',
+    mode: virtualCell ? (existing.mode === 'polling' ? 'polling' : 'webhook') : TELEGRAM_MODES.includes(existing.mode) ? existing.mode : 'polling',
     timeout: existing.timeout ?? '',
     allowUsers: (existing.allow_users ?? []).join(', '),
     async: existing.async ?? false,
@@ -255,7 +255,7 @@ export function formFor(existing: Channel | null, agents: string[], virtualCell 
     protocols: existing.protocols ?? form.protocols,
     // An auth or journal mode the file does not state stays unselected: the
     // runtime asks for an auth mode, and a blank journal keeps the stored one.
-    auth: CHAT_AUTH_MODES.includes(existing.auth ?? '') ? (existing.auth as string) : '',
+    auth: virtualCell ? 'key' : CHAT_AUTH_MODES.includes(existing.auth ?? '') ? (existing.auth as string) : '',
     journal: JOURNAL_MODES.includes(existing.journal ?? '') ? (existing.journal as string) : '',
     maxRequestBytes: (existing.max_request_bytes ?? 0) > 0 ? String(existing.max_request_bytes) : '',
     exposeReasoning: existing.expose_reasoning ?? false,

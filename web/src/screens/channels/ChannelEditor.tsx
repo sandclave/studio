@@ -147,6 +147,8 @@ export function ChannelEditor({
     setForm((f) => ({
       ...f,
       type: nextType,
+      mode: isVirtualCell && nextType === 'telegram' ? 'webhook' : f.mode,
+      auth: isVirtualCell && nextType === 'chat' ? 'key' : f.auth,
       token: '',
       secret: '',
       secretToken: '',
@@ -738,7 +740,11 @@ export function ChannelEditor({
             <Select
               value={form.type}
               onChange={changeType}
-              options={isVirtualCell ? (!existing || existing.type === 'telegram' ? ['telegram'] : [existing.type]) : CHANNEL_TYPES.map((value) => ({ value, label: channelTypeLabel(value) }))}
+              options={
+                isVirtualCell && existing?.source === 'managed'
+                  ? [{ value: 'telegram', label: channelTypeLabel('telegram') }]
+                  : CHANNEL_TYPES.map((value) => ({ value, label: channelTypeLabel(value) }))
+              }
               placeholder={form.type === '' ? t('channels.chooseType') : undefined}
             />
           </Field>
@@ -817,6 +823,21 @@ export function ChannelEditor({
                 {...text('path')}
               />
             </Field>
+          )}
+          {isVirtualCell &&
+            form.type !== 'telegram' &&
+            existing?.path &&
+            !email &&
+            !(qq && form.qqMode === 'websocket') &&
+            !(feishu && form.feishuMode === 'websocket') &&
+            !(discord && form.discordMode === 'gateway') &&
+            !(slack && form.slackMode === 'socket') &&
+            !(onebot11 && (form.onebot11Mode === '' || form.onebot11Mode === 'ws')) &&
+            !(onebot12 && (form.onebot12Mode === '' || form.onebot12Mode === 'ws')) && (
+            <div className="rounded-ctl border border-line bg-surface2 px-3 py-2 text-xs text-muted sm:col-span-2">
+              <div className="text-faint">{t('channels.field.path')}</div>
+              <div className="mt-1 min-w-0 break-all font-mono text-text">{existing.path}</div>
+            </div>
           )}
         </div>
 
@@ -924,21 +945,35 @@ export function ChannelEditor({
               </>
             ) : (
               <>
-                {isVirtualCell ? (
+                {isVirtualCell && existing?.source === 'managed' ? (
                   <div className="rounded-ctl border border-line bg-surface2 px-3 py-2 text-xs text-muted sm:col-span-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span>{t('channels.telegram.managedWebhookHint')}</span>
-                      {existing?.source === 'managed' && (
-                        <div className="flex items-center gap-2">
-                          {existing.bot_username && <Chip tone="accent">@{existing.bot_username}</Chip>}
-                          <Button size="sm" icon={RefreshCw} loading={busy === 'rotate'} disabled={!editable || busy !== null} onClick={rotateManagedToken}>
-                            {t('channels.telegram.rotateToken')}
-                          </Button>
-                        </div>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {existing.bot_username && <Chip tone="accent">@{existing.bot_username}</Chip>}
+                        <Button size="sm" icon={RefreshCw} loading={busy === 'rotate'} disabled={!editable || busy !== null} onClick={rotateManagedToken}>
+                          {t('channels.telegram.rotateToken')}
+                        </Button>
+                      </div>
                     </div>
                     {existing?.path && <div className="mt-1 min-w-0 break-all font-mono text-text">{existing.path}</div>}
                   </div>
+                ) : isVirtualCell ? (
+                  <>
+                    <Field label={t('channels.field.telegramMode')} hint={t('channels.hint.telegramMode')}>
+                      <Select
+                        value={form.mode === 'polling' ? 'polling' : 'webhook'}
+                        onChange={(v) => setForm((f) => ({ ...f, mode: v, path: '' }))}
+                        options={['webhook', 'polling']}
+                      />
+                    </Field>
+                    {form.mode !== 'polling' && existing?.path && (
+                      <div className="rounded-ctl border border-line bg-surface2 px-3 py-2 text-xs text-muted sm:col-span-2">
+                        <div className="text-faint">{t('channels.field.path')}</div>
+                        <div className="mt-1 min-w-0 break-all font-mono text-text">{existing.path}</div>
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <Field label={t('channels.field.telegramMode')} hint={t('channels.hint.telegramMode')}>
                     <Select
@@ -1508,7 +1543,12 @@ export function ChannelEditor({
                     : undefined
               }
             >
-              <Select value={form.auth} onChange={(v) => set('auth', v)} options={CHAT_AUTH_MODES} placeholder={form.auth === '' ? t('channels.chooseAuth') : undefined} />
+              <Select
+                value={form.auth}
+                onChange={(v) => set('auth', v)}
+                options={isVirtualCell ? ['key'] : CHAT_AUTH_MODES}
+                placeholder={form.auth === '' ? t('channels.chooseAuth') : undefined}
+              />
             </Field>
             {form.auth === 'key' ? (
               <SecretField
