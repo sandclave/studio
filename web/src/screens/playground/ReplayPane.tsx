@@ -15,6 +15,7 @@ import type { TraceFilter } from './model'
 import { buildSavedLoopTestRequest } from './draftTest'
 import { portableScenario, starterScenarioYAML, traceDurationMs, type PlaygroundRun } from './replay'
 import { TracePane } from './TracePane'
+import { MockRules } from './MockRules'
 
 export function ReplayPane({
   client,
@@ -138,6 +139,7 @@ export function ReplayPane({
                   <Chip>{t('playground.timeTravelOps', { n: result.ops.length })}</Chip>
                 </div>
               </div>
+              <MockRules rules={result.llm_rules} />
               {result.error && <div className="mt-1 font-mono text-xs">{result.error}</div>}
             </Banner>
 

@@ -2,13 +2,16 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, FileCode2, FlaskConical, Play, Sparkles, XCircle } from 'lucide-react'
 import { Banner, Button, Chip, cx, toneText } from '@/components/ui'
 import { t } from '@/i18n'
+import { traceFailed } from '@/lib/trace'
+import { toast } from '@/state/ui'
 import type { ScriptDiagnostic } from '@/script'
 import { ComparePane } from '../playground/ComparePane'
+import { MockRules } from '../playground/MockRules'
 import { type TraceFilter } from '../playground/model'
 import { TracePane } from '../playground/TracePane'
 import {
-  exportTraceScenario,
-  findCandidateCallSites,
+  exportDraftScenario,
+  findCandidateCallSites, findErrorSite,
   traceDurationMs,
   type CandidateCallSite,
   type PlaygroundRun,
@@ -87,6 +90,7 @@ export function ResultsDrawer({
 }) {
   const [traceFilter, setTraceFilter] = useState<TraceFilter>('All events')
   const [exportPreview, setExportPreview] = useState<{
+    run: DraftTestRun
     yaml: string
     redactedCount: number
     incomplete: boolean
@@ -104,11 +108,14 @@ export function ResultsDrawer({
   const effectiveBaseId = playgroundRuns.some((r) => r.id === compareBaseId) ? compareBaseId : (playgroundRuns[1]?.id ?? playgroundRuns[0]?.id ?? '')
 
   const firstFailureSite = useMemo(() => {
+    if (isStale || selectedRun?.result?.ok) return []
+    const frame = findErrorSite(loopFiles, selectedRun?.result?.error || selectedRun?.error)
+    if (frame) return [frame]
     const events = selectedRun?.result?.events ?? []
-    const failingOp = events.find((e) => !e.ok && e.op)?.op
+    const failingOp = events.find((e) => e.kind === 'op.end' && e.op && traceFailed(e))?.op
     if (!failingOp) return []
     return findCandidateCallSites(loopFiles, failingOp)
-  }, [loopFiles, selectedRun])
+  }, [isStale, loopFiles, selectedRun])
 
   const failedCount = selectedRun?.result ? selectedRun.result.assertions.filter((a) => !a.ok).length : 0
   const passedCount = selectedRun?.result ? selectedRun.result.assertions.filter((a) => a.ok).length : 0
@@ -263,17 +270,20 @@ export function ResultsDrawer({
                     <Button size="sm" icon={FlaskConical} onClick={() => onEditMock(selectedRun.scenarioId)}>
                       {t('projects.draftTest.editMock')}
                     </Button>
-                    {selectedRun.result && selectedRun.result.events.length > 0 && (
+                    {selectedRun.result && (
                       <Button
                         size="sm"
                         icon={Sparkles}
                         onClick={() => {
-                          const exp = exportTraceScenario(selectedRun.agent, [], selectedRun.result!.events, selectedRun.agent !== NEW_DRAFT)
-                          setExportPreview({
-                            yaml: exp.yaml,
-                            redactedCount: exp.redactedCount,
-                            incomplete: exp.incomplete,
-                          })
+                          try {
+                            const exp = exportDraftScenario(
+                              selectedRun.agent === NEW_DRAFT ? '' : selectedRun.agent,
+                              selectedRun.scenarioYaml, selectedRun.result!,
+                            )
+                            setExportPreview({ run: selectedRun, ...exp })
+                          } catch {
+                            toast(t('projects.draftTest.blockedInvalidYaml'), 'danger')
+                          }
                         }}
                       >
                         {t('projects.draftTest.exportRegression')}
@@ -281,6 +291,7 @@ export function ResultsDrawer({
                     )}
                   </div>
 
+                  <MockRules rules={selectedRun.result?.llm_rules} />
                   {selectedRun.error && <Banner tone="danger">{selectedRun.error}</Banner>}
                   {selectedRun.result?.error && <Banner tone="danger">{selectedRun.result.error}</Banner>}
 
@@ -340,7 +351,7 @@ export function ResultsDrawer({
                     </div>
                   )}
 
-                  {exportPreview && (
+                  {exportPreview?.run === selectedRun && (
                     <div className="space-y-2 rounded border border-line bg-bg p-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-medium text-text">{t('projects.draftTest.exportPreviewTitle')}</span>

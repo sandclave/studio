@@ -89,6 +89,9 @@ async function exercise(browser, layout, web) {
   let runtime
   try {
     assert.equal(cli('init', '-layout', migrate ? 'file' : layout, cwd).status, 0)
+    const tsc = fileURLToPath(new URL('../node_modules/typescript/bin/tsc', import.meta.url))
+    const checked = spawnSync(process.execPath, [tsc, '-p', cwd], { cwd, encoding: 'utf8' })
+    assert.equal(checked.status, 0, checked.stdout + checked.stderr)
     const config = join(cwd, layout === 'dir' ? 'system.yaml' : 'sandclave.yaml')
     const yaml = readFileSync(config, 'utf8').replace('127.0.0.1:8080', api)
     if (migrate) {
@@ -129,16 +132,56 @@ async function exercise(browser, layout, web) {
     await open()
     const help = 'I can remember preferences, edit files, run commands and fetch web pages.'
     await testDraft(help, 'The project is Juniper.', 'Juniper.')
-    await replace(original.replace(help, 'Updated help.'))
+    await visible('#3 → #2 → #1')
+    if (layout === 'file') {
+      const broken = original.replace('return loops.respond', 'throw new Error("Custom failure.");\n    return loops.respond')
+      const line = broken.split('\n').findIndex(l => l.includes('Custom failure.')) + 1
+      await replace(broken)
+      await button('Test draft').click()
+      await page.getByRole('button', { name: new RegExp('\\.ts:' + line + '$') }).click()
+      await page.waitForFunction(() => {
+        const sel = window.getSelection()
+        return sel?.anchorNode?.parentElement?.closest('.cm-line')?.textContent.includes('Custom failure.')
+      })
+    }
+    const edited = original.replace(help, 'Updated help.').replace(
+      'loops.onText(msg => {', 'loops.onText(msg => {\n    if (msg.text.startsWith("/echo ")) return msg.text.slice(6);',
+    )
+    await replace(edited)
+    // The quick start promises that editing the loop reruns the same three
+    // messages with the original expectations, even without a manual pick.
+    const [rerun] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/studio/loop/test')),
+      button('Test draft').click(),
+    ])
+    const { result } = await rerun.json()
+    assert.equal(result.ok, false)
+    assert.deepEqual(result.sends, ['Updated help.', 'The project is Juniper.', 'Juniper.'])
+    assert(result.assertions.some(a => !a.ok && a.expected === help && a.actual === 'Updated help.'))
+    await visible('Failed')
     await button('Edit mock').click()
-    await replace('messages: [{text: /help}]\nexpect: ["Updated help."]\n')
-    await testDraft('Updated help.')
+    const originalYaml = rerun.request().postDataJSON().yaml
+    await replace(originalYaml.replace(help, 'Updated help.'))
+    await testDraft('Updated help.', 'The project is Juniper.', 'Juniper.')
     assert.equal(readFileSync(loop, 'utf8'), original)
+    if (layout === 'file') {
+      await button('Run').click()
+      const live = page.getByLabel('Message the agent')
+      await live.fill('/help')
+      await live.press('Control+Enter')
+      await visible(help)
+      await button('Run').click()
+    }
     await save('Apply & save', '/agents/assistant')
     if (migrate) assert.equal(readFileSync(loop, 'utf8'), original)
     assert.match(readFileSync(migrate ? join(cwd, 'studio/loops/assistant.ts') : loop, 'utf8'), /Updated help/)
     assert.equal(scenario().status, 1)
-    await save('Save scenario', '/scenarios/starter')
+    const [scenarioSave] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'PUT'),
+      page.locator('.cm-content:visible').last().press('Control+s'),
+    ])
+    assert(scenarioSave.url().endsWith('/scenarios/starter'))
+    assert.equal(scenarioSave.status(), 200)
     assert.match(scenario().stdout, /Updated help/)
     await page.goto(web + '/#/overview')
     await stop(runtime)
@@ -146,7 +189,7 @@ async function exercise(browser, layout, web) {
     await ready(runtime, 'http://' + api)
     await page.reload()
     await open()
-    await testDraft('Updated help.')
+    await testDraft('Updated help.', 'The project is Juniper.', 'Juniper.')
     await button('Run').click()
     const message = page.getByLabel('Message the agent')
     await message.fill('/help')
@@ -154,13 +197,46 @@ async function exercise(browser, layout, web) {
     await visible('Updated help.')
     await button('Open in the Playground').click()
     await visible('Transcript unavailable')
+    // The live trace shows one turn at a time. Replay must pair both local
+    // questions and answers, even when the server omits trace payloads.
+    await button('New thread').click()
+    for (const word of ['one', 'two']) {
+      await message.fill('/echo ' + word)
+      await button('Send').click()
+      await visible(word)
+      await button('Pin run for comparison').waitFor()
+    }
+    const replayEcho = async () => {
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/studio/loop/test')),
+        button('Run scenario').click(),
+      ])
+      const scenario = parse(response.request().postDataJSON().yaml)
+      assert.deepEqual(scenario.messages.map(m => m.text), ['/echo one', '/echo two'])
+      assert.deepEqual(scenario.expect_contains, ['one', 'two'])
+      const { result } = await response.json()
+      assert.equal(result.ok, true)
+      assert.deepEqual(result.sends, ['one', 'two'])
+    }
+    const replay = page.getByRole('tab', { name: 'Replay & Eval' })
+    await replay.click()
+    await replayEcho()
+    await page.getByRole('tab', { name: 'Trace', exact: true }).click()
+    await button('Refresh trace').click()
+    await visible('2t')
+    await replay.click()
+    await button('From thread').click()
+    await replayEcho()
     await page.setViewportSize({ width: 390, height: 844 })
     await button('Toggle navigation rail').click()
     await page.getByRole('link', { name: 'Projects', exact: true }).first().click()
     await button('Edit loop for assistant').click()
-    await testDraft('Updated help.')
-    const editor = await page.locator('.cm-content:visible').first().boundingBox()
-    assert(editor && editor.width > 200 && editor.y < 844, 'narrow editor is obstructed')
+    await testDraft('Updated help.', 'The project is Juniper.', 'Juniper.')
+    const editor = await page.locator('.cm-scroller:visible').first().boundingBox()
+    assert(editor && editor.width > 200 && editor.height > 100 && editor.y + editor.height <= 844, 'narrow editor is obstructed')
+    assert.equal(await button('Compose').getAttribute('aria-expanded'), 'false')
+    await button('Compose').click()
+    await button('Collapse Compose panel').waitFor()
     await page.goto(web + '/#/configuration/limits')
     await page.getByText(/Unlimited \(resolved\)/).first().waitFor()
     await page.getByText(/30m \(default\)/).first().waitFor()

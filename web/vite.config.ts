@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { readFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -19,10 +20,23 @@ function sandclaveProxy(): Plugin {
   return { name: 'sandclave-proxy', configureServer: mount, configurePreviewServer: mount }
 }
 
+// Ship the same compiler notices in the browser and embedded desktop build.
+function typeScriptNotices(): Plugin {
+  return {
+    name: 'typescript-notices',
+    generateBundle() {
+      for (const name of ['LICENSE.txt', 'ThirdPartyNoticeText.txt']) {
+        const path = new URL('./node_modules/typescript-browser/' + name, import.meta.url)
+        this.emitFile({ type: 'asset', fileName: 'licenses/typescript/' + name, source: readFileSync(path) })
+      }
+    },
+  }
+}
+
 export default defineConfig({
   // Relative asset URLs: the build can be served from any path.
   base: './',
-  plugins: [react(), tailwindcss(), sandclaveProxy()],
+  plugins: [react(), tailwindcss(), sandclaveProxy(), typeScriptNotices()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   // The app and its proxy are same-origin, so the dev server sends no CORS
   // headers at all: another site cannot read the proxy through this origin.

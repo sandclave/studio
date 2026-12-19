@@ -1,3 +1,4 @@
+import { t } from '@/i18n'
 import type { ScriptDiagnostic, SemanticLocation, SemanticProvider, SemanticSignatureInfo } from './offsets'
 import type { SemanticWorkerRequest, SemanticWorkerResponse } from './semantic.worker'
 
@@ -6,6 +7,13 @@ export function createSemanticProvider(onJumpToDefinition?: (loc: SemanticLocati
   let nextId = 1
   const genByOp: Record<string, number> = {}
   const pending = new Map<number, { op: string; generation: number; resolve: (val: unknown) => void }>()
+
+  function dispose() {
+    worker?.terminate()
+    worker = null
+    for (const entry of pending.values()) entry.resolve(null)
+    pending.clear()
+  }
 
   const ensureWorker = (): Worker | null => {
     if (typeof Worker === 'undefined') return null
@@ -22,10 +30,7 @@ export function createSemanticProvider(onJumpToDefinition?: (loc: SemanticLocati
         }
         entry.resolve(ev.data.result)
       }
-      worker.onerror = () => {
-        for (const entry of pending.values()) entry.resolve(null)
-        pending.clear()
-      }
+      worker.onerror = dispose
     }
     return worker
   }
@@ -37,9 +42,10 @@ export function createSemanticProvider(onJumpToDefinition?: (loc: SemanticLocati
     const gen = (genByOp[op] = (genByOp[op] ?? 0) + 1)
     return new Promise<T | null>((resolve) => {
       const timer = setTimeout(() => {
+        if (op === 'diagnostics') dispose()
         pending.delete(id)
         resolve(null)
-      }, 400)
+      }, op === 'diagnostics' ? 10000 : 400)
       pending.set(id, {
         op,
         generation: gen,
@@ -53,10 +59,13 @@ export function createSemanticProvider(onJumpToDefinition?: (loc: SemanticLocati
   }
 
   return {
-    diagnostics: async (source, activeFile, bundleFiles, packageFiles) =>
-      (await call<ScriptDiagnostic[]>('diagnostics', (id, gen) => ({
+    diagnostics: async (source, activeFile, bundleFiles, packageFiles) => {
+      const issues = await call<ScriptDiagnostic[]>('diagnostics', (id, gen) => ({
         id, generation: gen, op: 'diagnostics', source, activeFile, bundleFiles, packageFiles,
-      }))) ?? [],
+      }))
+      if (!issues) throw new Error(t('script.status.typesUnavailable'))
+      return issues
+    },
     completions: (source, pos, activeFile, bundleFiles, packageFiles) =>
       call('completions', (id, gen) => ({ id, generation: gen, op: 'completions', source, pos, activeFile, bundleFiles, packageFiles })),
     signatureHelp: (source, pos, activeFile, bundleFiles, packageFiles) =>
@@ -68,10 +77,6 @@ export function createSemanticProvider(onJumpToDefinition?: (loc: SemanticLocati
         id, generation: gen, op: 'definition', source, pos, activeFile, bundleFiles, packageFiles,
       })),
     onJumpToDefinition,
-    dispose: () => {
-      worker?.terminate()
-      worker = null
-      pending.clear()
-    },
+    dispose,
   }
 }

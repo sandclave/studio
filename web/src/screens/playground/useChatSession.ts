@@ -8,7 +8,7 @@ import type { ApprovalPrompt, ChatEvent, MediaPart, Reply, Thread, TraceEvent } 
 import { t } from '@/i18n'
 import { newThreadID, shortID } from '@/lib/format'
 import { toastError } from '@/state/ui'
-import { READY, appendEvent, joinReply, messageID, transcriptFromTrace, type Message, type Status } from './model'
+import { READY, appendEvent, joinReply, messageID, retainReplayEvents, transcriptFromTrace, type Message, type Status } from './model'
 
 type WireReply = Reply & { attachments?: MediaPart[] | null }
 
@@ -25,6 +25,8 @@ export interface ChatSession {
   messages: Message[]
   /** null while nothing has been traced or loaded for this thread yet. */
   events: TraceEvent[] | null
+  /** Collect the available thread for Replay while Trace can show one streaming turn. */
+  replayEvents: () => TraceEvent[]
   /** The open agent's recent threads, or null until they load. */
   threads: Thread[] | null
   sending: boolean
@@ -52,6 +54,7 @@ export function useChatSession(client: Client, initialAgent: string, opts: { thr
   const [status, setStatus] = useState<Status>(READY)
   const [messages, setMessages] = useState<Message[]>([])
   const [events, setEvents] = useState<TraceEvent[] | null>(null)
+  const priorEvents = useRef<TraceEvent[]>([])
   const [threads, setThreads] = useState<{
     agent: string
     rows: Thread[]
@@ -105,6 +108,7 @@ export function useChatSession(client: Client, initialAgent: string, opts: { thr
     setSending(false)
     setTracing(false)
     setMessages([])
+    priorEvents.current = []
     setEvents(null)
     setStatus(nextStatus)
   }, [])
@@ -182,7 +186,10 @@ export function useChatSession(client: Client, initialAgent: string, opts: { thr
   const refreshTrace = useCallback(async () => {
     const mine = epoch.current
     const evs = await fetchTrace()
-    if (evs && alive.current && epoch.current === mine) setEvents(evs)
+    if (evs && alive.current && epoch.current === mine) {
+      priorEvents.current = []
+      setEvents(evs)
+    }
   }, [fetchTrace])
 
   const stop = useCallback(async () => {
@@ -221,6 +228,7 @@ export function useChatSession(client: Client, initialAgent: string, opts: { thr
     setSending(true)
     setStatus({ key: 'playground.statusRunning', tone: 'accent' })
     // The trace shows this turn alone while it streams; refresh brings the thread's ring back.
+    if (listThreads && events) priorEvents.current = retainReplayEvents(priorEvents.current, events)
     setEvents(null)
 
     const now = new Date()
@@ -266,6 +274,10 @@ export function useChatSession(client: Client, initialAgent: string, opts: { thr
           if (ev.trace) {
             const tr = ev.trace
             setEvents((cur) => appendEvent(cur, tr))
+            if (tr.kind === 'turn.start' && tr.turn) {
+              setMessages((ms) => ms.map((m) =>
+                m.id === asked.id || m.id === pending ? { ...m, turn: tr.turn } : m))
+            }
             // A failed loop sends no reply; say so where one was expected.
             // The runtime then ends the stream with an error event (older
             // runtimes send nothing more and run out the chat timeout).
@@ -434,6 +446,7 @@ export function useChatSession(client: Client, initialAgent: string, opts: { thr
     status,
     messages,
     events,
+    replayEvents: () => [...priorEvents.current, ...(events ?? [])],
     threads: threads && threads.agent === agent ? threads.rows : null,
     sending,
     stopping,

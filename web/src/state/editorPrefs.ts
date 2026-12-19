@@ -21,7 +21,7 @@ interface EditorPrefsState {
 export const useEditorPrefs = create<EditorPrefsState>()(
   persist(
     (set) => ({
-      semanticAssist: false,
+      semanticAssist: true,
       setSemanticAssist: (semanticAssist) => set({ semanticAssist }),
     }),
     {

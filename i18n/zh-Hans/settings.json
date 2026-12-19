@@ -70,8 +70,8 @@
   "settings.shortcutPalette": "打开命令面板",
   "settings.shortcutNewAgent": "新建智能体",
   "settings.shortcutRefresh": "刷新当前页面",
-  "settings.shortcutSaveWeb": "使用所选保存方式应用当前智能体，或保存项目、插件或配置中的修改。",
-  "settings.shortcutSaveDesktop": "在项目工作台中应用修改",
+  "settings.shortcutSaveWeb": "保存正在编辑的模拟场景，使用所选保存方式应用当前智能体，或保存项目、插件或配置中的修改。",
+  "settings.shortcutSaveDesktop": "保存正在编辑的模拟场景，或使用所选保存方式应用当前智能体。",
   "settings.shortcutViewsDesktop": "切换工作区视图",
   "settings.shortcutSend": "在聊天框中发送，或在项目工作台中运行",
   "settings.shortcutCompletion": "触发 API 补全",
@@ -120,5 +120,5 @@
   "settings.interfaceScaleReset": "重置",
   "settings.interfaceScaleHint": "按比例缩放 Studio 的字体和控件（100%–250%）。快捷键：{mod}+= / {mod}+- / {mod}+0。",
   "settings.semanticAssist": "语义辅助（测试版）",
-  "settings.semanticAssistHint": "输入时提供成员和选项补全，支持跨文件跳转到定义。请在 CI 中执行完整的类型检查。"
+  "settings.semanticAssistHint": "检查当前文件的类型，输入时提供成员和选项补全，支持跨文件跳转到定义。请在 CI 中执行完整的项目类型检查。"
 }

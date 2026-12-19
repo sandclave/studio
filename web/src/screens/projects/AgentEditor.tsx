@@ -10,13 +10,14 @@ import type { useProjectsWorkspace } from './useProjectsWorkspace'
 type Section = 'agent-loop' | 'agent-config' | 'agent-prompt' | 'agent-yaml'
 
 export function AgentEditor({
-  canEditRawConfig, draft, tab, workspace, compose, children, onSelect, lastFile,
+  canEditRawConfig, draft, tab, workspace, compose, modelNotice, children, onSelect, lastFile,
 }: {
   canEditRawConfig: boolean
   draft: AgentDraft
   tab: Exclude<ProjectTab, { kind: 'package-file' }>
   workspace: ReturnType<typeof useProjectsWorkspace>
   compose: { id: string; open: boolean; onCollapse: () => void; panel: ReactNode } | null
+  modelNotice?: ReactNode
   children: ReactNode
   onSelect: (tab: ProjectTabInput) => void
   lastFile?: string
@@ -34,19 +35,23 @@ export function AgentEditor({
     : { name, spawn, kind })
   const scenarios = workspace.getScenarios(name)
   const active = workspace.getActiveScenario(name)
+  const lastRun = workspace.draftRunsByAgent[name]?.find(run => run.scenarioId === active.id)
   const scenarioValue = (s: typeof active) => s.id.startsWith('command-') ? '/' + s.id.slice(8) : s.id
   const prompt = draft.detail?.agent?.instructions_prompt
   return (
     <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-      <Tabs className="px-3" tabs={tab.kind === 'agent-scenario'
-        ? [...sections, { id: 'agent-scenario', label: tab.scenarioId + '.yaml' }]
-        : sections} value={tab.kind} onChange={kind => { if (kind !== 'agent-scenario') select(kind) }} />
+      <div className="flex shrink-0 flex-wrap items-center border-b border-line">
+        <Tabs className="max-w-full border-b-0 px-3" tabs={tab.kind === 'agent-scenario'
+          ? [...sections, { id: 'agent-scenario', label: scenarios.find(s => s.id === tab.scenarioId)?.name ?? tab.scenarioId + '.yaml' }]
+          : sections} value={tab.kind} onChange={kind => { if (kind !== 'agent-scenario') select(kind) }} />
+        {modelNotice}
+      </div>
       {tab.kind === 'agent-prompt' && prompt && <Banner tone="accent">{t('builder.instructionsPromptActive', { key: prompt })}</Banner>}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto @min-[44rem]:flex-row">
         {compose && (
           <aside id={compose.id} hidden={!compose.open} aria-label={t('projects.compose.button')}
-            className="min-h-0 shrink-0 overflow-y-auto border-line bg-surface/60 @max-[44rem]:h-[clamp(9rem,42%,18rem)] @max-[44rem]:border-b @min-[44rem]:w-[clamp(18rem,34%,24rem)] @min-[44rem]:border-r">
-            <div className="space-y-2 border-b border-line p-4">
+            className="min-h-0 shrink-0 overflow-y-auto border-line bg-surface/60 @max-[44rem]:h-[clamp(9rem,36%,18rem)] @max-[44rem]:border-b @min-[44rem]:w-[clamp(18rem,30%,22rem)] @min-[44rem]:border-r">
+            <div className="space-y-2 border-b border-line p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="min-w-0 flex-1 basis-full">
                   <div className="flex items-center justify-between gap-2">
@@ -59,7 +64,7 @@ export function AgentEditor({
                   </div>
                   <p className="text-xs text-muted">{t('builder.tryHint')}</p>
                 </div>
-                {scenarios.length > 1 && (
+                {scenarios.length > 1 ? (
                   <label className="flex min-w-0 items-center gap-2 text-xs text-muted">
                     {t('projects.compose.scenarioLabel')}
                     <select aria-label={t('projects.compose.mockScenario')} className="max-w-44 truncate rounded border border-line bg-bg p-1 text-text"
@@ -68,11 +73,13 @@ export function AgentEditor({
                         if (selected) workspace.selectScenario(name, selected.id)
                       }}>
                       {scenarios.map((s, i) => <option key={s.id} value={scenarioValue(s)}>
-                        {i === 0 ? t('projects.compose.starterScenario') : s.id.startsWith('command-') ? scenarioValue(s) : s.name}
+                        {s.id.startsWith('command-') ? scenarioValue(s) : i === 0 && s.generated ? t('projects.compose.starterScenario') : s.name}
                       </option>)}
                     </select>
                   </label>
-                )}
+                ) : <span className="min-w-0 truncate text-xs text-muted" title={active.path ?? active.name}>
+                  {t('projects.compose.scenarioLabel')} · {active.name}
+                </span>}
                 <Button size="sm" aria-expanded={mockOpen} onClick={() => setMockOpen(!mockOpen)}>
                   {t('projects.compose.mockScenario')}
                 </Button>
@@ -85,9 +92,14 @@ export function AgentEditor({
                 </button>
               </div>
               {draft.rawDirty && draft.dirty && draft.yaml !== draft.detail?.agent_yaml && <p className="text-xs text-warning">{t('projects.draftTest.warnUnsavedConfig')}</p>}
-              {(mockOpen || active.dirty) && <ScenarioActions draft={draft} scenario={active} workspace={workspace} />}
-              {mockOpen && <CodeEditor key={active.id} language="yaml" value={active.yaml}
-                onChange={val => workspace.updateScenarioYaml(name, active.id, val)} className="h-48 rounded border border-line" />}
+              {active.generated && lastRun && lastRun.scenarioYaml !== active.yaml && (
+                <p className="text-xs text-warning">{t('projects.compose.mockChanged')}</p>
+              )}
+              {(mockOpen || active.dirty) && <div className="space-y-2" data-scenario-id={active.id}>
+                <ScenarioActions draft={draft} scenario={active} workspace={workspace} />
+                {mockOpen && <CodeEditor key={active.id} language="yaml" autoFocus value={active.yaml}
+                  onChange={val => workspace.updateScenarioYaml(name, active.id, val)} className="h-48 rounded border border-line" />}
+              </div>}
             </div>
             {compose.panel}
           </aside>

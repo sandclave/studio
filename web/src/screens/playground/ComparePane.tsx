@@ -1,8 +1,10 @@
 // Compare pane: side-by-side latency, token, output, and aligned trace diff
 // across pinned live threads and Replay & Eval runs.
 import { useMemo } from 'react'
+import type { TraceEvent } from '@/api/types'
 import { Chip, EmptyState, Select, cx } from '@/components/ui'
 import { t } from '@/i18n'
+import { traceFailed, traceOutcome } from '@/lib/trace'
 import { compareRuns, type PlaygroundRun, type RunOpDiffRow } from './replay'
 
 function formatDelta(v: number, unit = ''): string {
@@ -10,9 +12,11 @@ function formatDelta(v: number, unit = ''): string {
   return `${v > 0 ? '+' : ''}${v}${unit}`
 }
 
-function stepLabel(ev?: { kind: string; op?: string; tool?: string; model?: string; err?: string; duration_ms?: number }): string {
+function stepLabel(ev?: TraceEvent): string {
   if (!ev) return '—'
   const parts = [ev.op || ev.kind, ev.tool, ev.model].filter(Boolean)
+  parts.push(...traceOutcome(ev))
+  if (traceFailed(ev)) parts.push(t('playground.opFailed'))
   if ((ev.duration_ms ?? 0) > 0) parts.push(`${ev.duration_ms}ms`)
   return parts.join(' · ')
 }

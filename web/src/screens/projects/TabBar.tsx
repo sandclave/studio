@@ -1,9 +1,9 @@
 import { FileCode2, FileText, FlaskConical, Package, Settings2, X } from 'lucide-react'
 import { cx } from '@/components/ui'
 import { t } from '@/i18n'
-import { NEW_DRAFT, agentDraftKey, packageDraftKey, type AgentDraft, type PackageFileDraft, type ProjectTab } from './model'
+import { NEW_DRAFT, agentDraftKey, packageDraftKey, type AgentDraft, type PackageFileDraft, type ProjectTab, type ScenarioDraft } from './model'
 
-function tabLabel(tab: ProjectTab): string {
+function tabLabel(tab: ProjectTab, scenario?: ScenarioDraft): string {
   const name = tab.kind === 'package-file' ? '' : tab.name === NEW_DRAFT ? t('projects.newDraft') : tab.name
   switch (tab.kind) {
     case 'agent-config':
@@ -13,7 +13,7 @@ function tabLabel(tab: ProjectTab): string {
     case 'agent-yaml':
       return `${name}/agent.yaml`
     case 'agent-scenario':
-      return `${name}/${tab.scenarioId}.yaml`
+      return `${name}/${scenario?.name ?? tab.scenarioId + '.yaml'}`
     case 'agent-loop':
       return `${name}/${tab.file}`
     case 'package-file':
@@ -39,6 +39,7 @@ function TabIcon({ kind }: { kind: ProjectTab['kind'] }) {
 
 export function TabBar({
   tabs,
+  getScenario,
   activeId,
   drafts,
   pkgDrafts,
@@ -46,6 +47,7 @@ export function TabBar({
   onClose,
 }: {
   tabs: ProjectTab[]
+  getScenario: (name: string, id: string) => ScenarioDraft | undefined
   activeId: string
   drafts: Record<string, AgentDraft>
   pkgDrafts: Record<string, PackageFileDraft>
@@ -57,11 +59,12 @@ export function TabBar({
     <div className="flex h-9 shrink-0 items-center overflow-x-auto border-b border-line bg-surface/30">
       {tabs.map((tab) => {
         const active = tab.id === activeId
+        const scenario = tab.kind === 'agent-scenario' ? getScenario(tab.name, tab.scenarioId) : undefined
         const dirty =
           tab.kind === 'package-file'
             ? !!pkgDrafts[packageDraftKey(tab.pkg, tab.file)]?.dirty
             : tab.kind === 'agent-scenario'
-              ? false
+              ? !!scenario?.dirty
               : !!drafts[agentDraftKey(tab.name, tab.spawn)]?.dirty
         return (
           <div
@@ -77,7 +80,7 @@ export function TabBar({
               className="flex items-center gap-1.5 focus-visible:outline-none"
             >
               <TabIcon kind={tab.kind} />
-              <span className="font-mono">{tabLabel(tab)}</span>
+              <span className="font-mono">{tabLabel(tab, scenario)}</span>
               {dirty && <span className="size-1.5 rounded-full bg-accent" />}
             </button>
             <button

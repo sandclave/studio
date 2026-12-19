@@ -2,22 +2,9 @@
 
 Build a project assistant that answers questions, handles `/help` locally and reads a README on request. In Studio, open a **Text assistant** draft and select **Loop**. Replace the entry file at each step. You can run both tests with simulated replies and no API key.
 
-## Answer a question
-
-```ts
-// af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
-
-function loop() {
-  loops.chat();
-}
-```
-
-`chat` waits for a question, asks the model and sends the answer. It repeats for every nonblank user message. The model gets the agent’s instructions and the current question. For follow-ups that depend on earlier answers, use [`loops.assistant`](standard-loops.md#loopsassistant).
-
 ## Answer one command yourself
 
-Keep the same chat behavior for ordinary questions. Intercept `/help` before the model sees it.
+Let `onText` receive the message and send the reply you return. Handle `/help` locally and pass other questions to the model.
 
 ```ts
 // af-prelude-version: 2
@@ -31,7 +18,9 @@ function loop() {
 }
 ```
 
-Read this from the outside in. **`onText` waits and sends.** Your function decides what to return. **`turn` handles one question**, including any tool exchanges needed to finish the answer. Returning the result lets `onText` deliver it. Calling `session.send` here too can send two replies.
+**`turn` handles one question**, including any tool exchanges. For follow-ups, configure a memory profile and grant memory access, then use `loops.respond(msg, { history: 12 })`. It reads and saves dialogue. In both cases `onText` sends your return value. Calling `session.send` too can send two replies. If you write your own `session.inbox()` loop, you own delivery and call `session.send` yourself.
+
+**Semantic assist** is on by default. Try typing `msg.txt` in place of `msg.text` and check **Problems** for the correction. Restore the original before testing. Studio checks the active file locally. **Validate** also checks that the Runtime can compile the script.
 
 Paste this into **Mock scenario**, then choose **Test draft**. Expect two replies and exactly one `llm.chat` in **Results**. Change `/help` to `/other` in the test and run it again. The extra model call breaks the assertion.
 
@@ -44,6 +33,21 @@ llm:
 expect: ["Ask about the project.", "A release tracker."]
 expect_ops_exact: [llm.chat]
 ```
+
+## Answer a question
+
+If every nonblank question should go straight to the model, you can simplify the loop.
+
+```ts
+// af-prelude-version: 2
+import { loops } from "sandclave:loops/v1";
+
+function loop() {
+  loops.chat();
+}
+```
+
+`chat` waits for a question, asks the model and sends the answer. It repeats for every nonblank user message. The model gets the agent’s instructions and the current question. For follow-ups that depend on earlier answers, use [`loops.assistant`](standard-loops.md#loopsassistant).
 
 ## Let one branch read a file
 

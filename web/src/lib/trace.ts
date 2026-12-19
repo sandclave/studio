@@ -144,6 +144,11 @@ export function traceFailed(ev: TraceEvent): boolean {
   )))
 }
 
+/** Start events carry a zero-value ok flag until an operation has an outcome. */
+export function traceForInspection(events: TraceEvent[]): TraceEvent | null {
+  return events.find(traceFailed) ?? events.find(e => e.kind === 'op.end' || e.kind === 'reply') ?? events[0] ?? null
+}
+
 export function traceObject(text?: string): Record<string, unknown> | undefined {
   if (!text?.trimStart().startsWith('{')) return
   try {
@@ -152,16 +157,21 @@ export function traceObject(text?: string): Record<string, unknown> | undefined 
   } catch { /* A bounded trace can end mid-JSON. Retain the original text. */ }
 }
 
-export function tracePreview(item: AggregatedTraceItem): string {
-  const ev = item.event
-  const text = item.startEvent?.text
-  const input = traceObject(text)
-  const primary = input?.cmd ?? input?.url ?? input?.path ?? input?.query ?? input?.key ?? input?.selector
+export function traceOutcome(ev: TraceEvent): string[] {
   const parts: string[] = []
   if (ev.timed_out) parts.push(t('playground.opTimeout'))
   if (ev.exit_code !== undefined) parts.push(t('playground.exitCode', { code: ev.exit_code }))
   if (ev.http_status !== undefined) parts.push('HTTP ' + ev.http_status)
   if (ev.job_state) parts.push(ev.job_state)
+  return parts
+}
+
+export function tracePreview(item: AggregatedTraceItem): string {
+  const ev = item.event
+  const text = item.startEvent?.text
+  const input = traceObject(text)
+  const primary = input?.cmd ?? input?.url ?? input?.path ?? input?.query ?? input?.key ?? input?.selector
+  const parts = traceOutcome(ev)
   if (typeof primary === 'string') {
     parts.push(input?.method ? String(input.method) + ' ' + primary : primary)
   } else if (ev.op?.startsWith('shell.') && ev.exit_code === 127 && !ev.timed_out) {

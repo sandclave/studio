@@ -557,6 +557,9 @@ test('Standard loops 5-action compose flow, draft test with zero writes, apply, 
   await expect(page.getByRole('dialog').getByText('tool.use("files.read");')).toBeVisible()
   await page.getByRole('button', { name: 'Update draft', exact: true }).click()
   await expect(page.locator('.cm-content').first()).toContainText('loops.chat({ tools: ["files_read"] })')
+  const tool = page.getByRole('complementary', { name: 'Compose' }).getByText('files.read', { exact: true }).locator('../..')
+  await expect(tool).toContainText('Model-facing name · files_read')
+  await expect(tool).toContainText('Selected for this call')
   expect(putCalls).toEqual([])
 
   // 3. Test draft -> Mocked + Draft source, zero PUTs, agent omitted for unsaved draft
@@ -913,6 +916,81 @@ test('custom code, compatibility guidance and large tool groups share the same e
   await expect(page.getByText('helper/config', { exact: true })).toHaveCount(0)
 })
 
+test('mock editors save their own scenario without applying the agent', async ({ page }) => {
+  await connectToMock(page)
+  const writes: string[] = []
+  page.on('request', request => {
+    if (request.method() === 'PUT') writes.push(request.url().split('/agents/').pop()!)
+  })
+  await page.route('**/admin/api/studio/agents/helper', async route => {
+    const detail = await (await route.fetch()).json()
+    const scenarios = [{ id: 'starter', path: 'scenarios/helper.yaml', revision: 'v1', yaml: 'messages: [{text: hello}]\nexpect: [hi]\n' }]
+    await route.fulfill({ json: { ...detail, scenarios } })
+  })
+  await page.route('**/admin/api/studio/agents/helper/scenarios/starter', async route => {
+    const { yaml, revision } = route.request().postDataJSON()
+    expect(revision).toBe('v' + writes.length)
+    expect(yaml).toContain('# edit ' + writes.length)
+    await route.fulfill({ json: { path: 'scenarios/helper.yaml', revision: 'v' + (writes.length + 1) } })
+  })
+  await page.goto('/#/agents/helper')
+  await page.locator('.cm-content').press('Control+End')
+  await page.keyboard.insertText('\n// untested edit')
+  await page.getByRole('button', { name: 'Mock scenario' }).click()
+  for (const index of [1, 2]) {
+    const mock = page.locator('.cm-content:focus')
+    await expect(mock).toContainText('hello')
+    await mock.press('Control+End')
+    await page.keyboard.insertText('\n# edit ' + index)
+    await mock.press(index === 1 ? 'Control+s' : 'Meta+s')
+    await expect(page.getByText('Unsaved scenario', { exact: true })).toHaveCount(0)
+    expect(writes).toEqual(Array(index).fill('helper/scenarios/starter'))
+    if (index === 1) {
+      await page.getByRole('button', { name: 'Test draft', exact: true }).click()
+      await page.getByRole('button', { name: 'Edit mock', exact: true }).first().click()
+    }
+  }
+  const scenarioTab = page.getByRole('button', { name: 'helper/helper.yaml' })
+  await scenarioTab.locator('..').getByRole('button', { name: 'Close' }).click()
+  await expect(page.locator('.cm-content').filter({ hasText: 'untested edit' })).toBeVisible()
+  expect(writes).toEqual(['helper/scenarios/starter', 'helper/scenarios/starter'])
+})
+
+test('running a suggested mock pins that test when a custom loop changes shape', async ({ page }) => {
+  await connectToMock(page)
+  await page.route('**/admin/api/studio/agents/helper', async route => {
+    const detail = await (await route.fetch()).json()
+    const loop = '// af-prelude-version: 2\nimport { loops } from "sandclave:loops/v1";\nfunction loop() { loops.onText(m => loops.turn(m.text)); }'
+    await route.fulfill({ json: { ...detail, loop, scenarios: [] } })
+  })
+  await page.goto('/#/agents/helper')
+  const testDraft = async () => {
+    const request = page.waitForRequest(req => req.url().endsWith('/admin/api/studio/loop/test'))
+    await page.getByRole('button', { name: 'Test draft', exact: true }).click()
+    return (await request).postDataJSON()
+  }
+  const before = await testDraft()
+  expect(before.yaml).toContain('llm.chat')
+  const editor = page.locator('.cm-content:visible').first()
+  await editor.press('Control+a')
+  await page.keyboard.insertText('// af-prelude-version: 2\nfunction loop() { session.send(session.inbox().text) }')
+  const after = await testDraft()
+  expect(after.loop_source).toContain('session.send')
+  expect(after.yaml).toBe(before.yaml)
+})
+
+test('saving a mock for a new draft offers a download without installing it', async ({ page }) => {
+  await connectToMock(page)
+  await page.goto('/#/new-agent?template=standard-chat-v1')
+  const writes: string[] = []
+  page.on('request', req => { if (req.method() === 'PUT') writes.push(req.url()) })
+  await page.getByRole('button', { name: 'Mock scenario' }).click()
+  await page.locator('.cm-content:focus').press('Control+s')
+  await expect(page.getByText(/This agent has no scenario storage/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Download YAML', exact: true })).toBeVisible()
+  expect(writes).toEqual([])
+})
+
 test('extracting a helper opens its source without changing the single-file entry name', async ({ page }) => {
   await connectToMock(page)
   await page.route('**/admin/api/studio/agents/helper*', async route => {
@@ -934,6 +1012,9 @@ test('extracting a helper opens its source without changing the single-file entr
   await expect(page.getByRole('listbox').getByRole('option')).toHaveCount(2)
   await picker.press('Escape')
   await expect(picker).toHaveText('prototype.ts')
+  await page.getByRole('button', { name: 'Extract helper', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('A file with this path already exists')
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Extract helper', exact: true })).toBeDisabled()
 })
 
 test('the compact catalog separates presets from individual tools and preserves selections', async ({ page }) => {
@@ -947,6 +1028,9 @@ test('the compact catalog separates presets from individual tools and preserves 
   const search = dialog.getByRole('textbox', { name: 'Search tools' })
   await search.fill('files.read')
   await dialog.getByRole('checkbox', { name: 'Select files.read', exact: true }).check()
+  await expect(dialog.getByText('Selected to add', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Model-facing name · files_read', { exact: true })).toBeVisible()
+  await expect(dialog.getByText(/Missing from agent capabilities.*files/)).toBeVisible()
   await search.fill('no such tool')
   await expect(dialog.getByText('No matching tools.')).toBeVisible()
   await dialog.getByRole('tab', { name: 'Presets' }).click()
@@ -1118,6 +1202,7 @@ test('Compose keeps history when a text draft grows a custom command', async ({ 
   await expect(dialog).toContainText('loops.respond(msg, { history: 6 })')
   await dialog.getByRole('button', { name: 'Update draft', exact: true }).click()
   await expect(page.getByLabel(/Recent turns/)).toHaveValue('6')
+  await expect(page.getByText(/Use up to 6 recent turns/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Edit reply' })).toBeVisible()
 })
 
@@ -1347,4 +1432,31 @@ test('local details follow the workspace default with a per-thread opt-out', asy
   await page.getByRole('button', { name: 'New thread' }).click()
   await expect(active).toBeVisible()
   await send('new thread default')
+})
+
+test('Projects reports actual TypeScript errors for the active file and clears stale results', async ({ page }) => {
+  await connectToMock(page)
+  await page.goto('/#/agents/helper')
+  const editor = page.locator('.cm-content:visible').first()
+  const assist = page.getByRole('button', { name: /Semantic assist/ })
+  await expect(assist).toHaveAttribute('aria-pressed', 'true')
+  const replace = async (prop: string) => {
+    await editor.click()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.insertText(`// af-prelude-version: 2
+import { loops } from "sandclave:loops/v1";
+function loop() {
+  loops.onText(msg => "Echo " + msg.${prop});
+}`)
+  }
+  await replace('txt')
+  await page.getByRole('button', { name: /^Problems/ }).click()
+  await expect(page.getByText(/Property 'txt' does not exist/).first()).toBeVisible({ timeout: 12000 })
+  await expect(page.locator('.cm-lintRange-error').first()).toHaveText('txt')
+  await expect(page.getByText('1 error', { exact: true }).first()).toBeVisible()
+  await replace('text')
+  await expect(page.getByText('no issues', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText(/Property 'txt' does not exist/)).toHaveCount(0)
+  await assist.click()
+  await expect(page.getByText('lint only · no issues')).toBeVisible()
 })

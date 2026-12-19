@@ -2,11 +2,19 @@ import { describe, it, expect } from 'vitest'
 import { parse } from 'yaml'
 import { EditorState } from '@codemirror/state'
 import { scriptSources } from './codemirror'
-import { declaredStandardNames, configure, detached, editRegistration, ids, mockToolRequest, registration, registrations, resolveStandardRegistrations } from './standardTools'
+import { declaredStandardNames, configure, detached, editRegistration, ids, missingToolCapabilities, mockToolRequest, registration, registrations, resolveStandardRegistrations } from './standardTools'
 import { standardCatalog } from './standardTools.generated'
 import { analyzeSource } from './analysis'
 
 describe('standard tools', () => {
+  it('shows missing grants for the selected catalog ID without changing permissions', () => {
+    const grants = Object.freeze(['llm.chat', 'tools'])
+    expect(missingToolCapabilities('files.read', grants)).toEqual(['files'])
+    expect(missingToolCapabilities('files.read', [])).toEqual(['tools', 'files'])
+    expect(missingToolCapabilities('files.read', ['tools', 'files'])).toEqual([])
+    expect(missingToolCapabilities('files.read', null)).toEqual([])
+  })
+
   it('round trips all detachable definitions, including nested objects and callbacks', () => {
     for (const id of ids) {
       const src = detached(id)

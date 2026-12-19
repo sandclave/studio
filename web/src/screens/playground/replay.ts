@@ -1,7 +1,7 @@
 // Pure helpers for time-travel scrubbing, `sandclave loop test` scenario
 // export, and side-by-side run comparison in the Playground.
 import { parse, stringify } from 'yaml'
-import type { LoopTestAssertion, TraceEvent } from '@/api/types'
+import type { LoopTestAssertion, LoopTestResult, TraceEvent } from '@/api/types'
 import { traceFailed } from '@/lib/trace'
 import { lex } from '@/script/lexer'
 import type { Message } from './model'
@@ -271,6 +271,93 @@ export function redactSensitiveText(input: string): { text: string; redacted: nu
   return { text: out, redacted }
 }
 
+// A draft test already has structured inputs. Reconstructing them from trace
+// text would lose timer/request payloads, tool calls and explicit op mocks.
+export function exportDraftScenario(agent: string, yaml: string, result: LoopTestResult): ScenarioExportResult {
+  const original = parse(yaml)
+  if (!original || typeof original !== 'object' || Array.isArray(original)) throw new Error('Expected a YAML mapping')
+  const scenario: Record<string, unknown> = agent ? { agent } : {}
+  // Never transfer a source override, package path, or another agent's name.
+  for (const key of [
+    'instructions', 'model', 'safety', 'extras', 'shell', 'timeout', 'messages', 'llm', 'tools', 'ops',
+    'expect', 'expect_contains', 'expect_ops', 'expect_ops_exact', 'forbid_ops', 'expect_error',
+  ]) {
+    if (Object.hasOwn(original, key)) scenario[key] = original[key]
+  }
+  // Preserve the author's assertions, including explicit silence. Add checks
+  // only for unasserted results from a successful run.
+  if (result.ok && scenario.expect == null && scenario.expect_contains == null && !scenario.expect_error) {
+    scenario.expect = result.sends
+  }
+  if (result.ok && result.ops.length && scenario.expect_ops == null && scenario.expect_ops_exact == null) {
+    scenario.expect_ops = result.ops
+  }
+
+  let redactedCount = 0
+  const scrub = (value: unknown, depth = 0): unknown => {
+    if (depth > 64) throw new Error('Invalid nested scenario')
+    if (typeof value === 'string') {
+      // ops values are JSON encoded as strings. Leave exact mock strings
+      // untouched unless one of their nested values needs masking.
+      if (/^\s*[[{]/.test(value)) {
+        let parsed: unknown
+        try { parsed = JSON.parse(value) } catch { /* ordinary text */ }
+        if (parsed) {
+          const before = redactedCount
+          const safe = scrub(parsed, depth + 1)
+          if (redactedCount !== before) return JSON.stringify(safe)
+        }
+      }
+      const r = redactSensitiveText(value)
+      redactedCount += r.redacted
+      return r.text
+    }
+    if (Array.isArray(value)) return value.map(item => scrub(item, depth + 1))
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+        if (/(?:^|[_-])(?:password|token|api[_-]?key|secret|authorization|cookie|private[_-]?key)$/i.test(key)) {
+          redactedCount++
+          return [key, '[REDACTED]']
+        }
+        return [key, scrub(item, depth + 1)]
+      }))
+    }
+    return value
+  }
+  const body = stringify(scrub(scenario))
+  const warnings = []
+  if (!result.ok) warnings.push('failed_run')
+  if (redactedCount) warnings.push('redacted_values')
+  return {
+    yaml: [
+      '# Review inputs and mock responses before saving or sharing this test.',
+      ...(!result.ok ? ['# TODO: The source run failed. Review its assertions.'] : []),
+      ...(redactedCount ? [`# TODO: Replace ${redactedCount} redacted value(s) with test data.`] : []),
+      body,
+    ].join('\n'),
+    redactedCount,
+    incomplete: warnings.length > 0,
+    warnings,
+  }
+}
+
+// A stack can include injected libraries and package files. Only navigate
+// to an exact, in-bounds frame from this draft. Single-source requests have
+// no filename in the wire format and Runtime compiles them as inline.ts.
+export function findErrorSite(files: Record<string, string>, error?: string): CandidateCallSite | undefined {
+  if (!error) return
+  const names = Object.keys(files)
+  for (const frame of error.split('\n').slice(1)) {
+    const match = /^    at (?:[^()]*\()?([^():]+):(\d+)(?::(\d+))?\)?$/.exec(frame)
+    if (!match) continue
+    const file = match[1] === 'inline.ts' && names.length === 1 ? names[0] : match[1]
+    if (!names.includes(file) || file.startsWith('/') || file.split('/').includes('..')) continue
+    const line = Number(match[2])
+    const text = files[file].split('\n')[line - 1]
+    if (text !== undefined) return { file, line, col: Number(match[3]) || 1, snippet: text.trim().slice(0, 120) }
+  }
+}
+
 export function findCandidateCallSites(files: Record<string, string>, op: string): CandidateCallSite[] {
   const parts = op.split('.').filter(Boolean)
   if (parts.length === 0) return []
@@ -354,18 +441,42 @@ export function exportTraceScenario(agent: string, messages: Message[], events: 
     }
   }
 
-  const msgUsers = messages.filter((m) => m.role === 'you' && m.text.trim() !== '').map((m) => m.text)
-  if (buckets.length === 0 && msgUsers.length > 0) {
-    for (let i = 0; i < msgUsers.length; i++) {
-      buckets.push({ id: `msg-${i}`, userText: msgUsers[i], events: [] })
+  // Match a question and its replies as a unit. A partial ring can start
+  // after the first chat bubble, and reopened chats may omit entire turns.
+  const transcript: { input: Message; replies: string[] }[] = []
+  for (const m of messages) {
+    if (m.role === 'you') transcript.push({ input: m, replies: [] })
+    const last = transcript.at(-1)
+    if (last && m.role === 'agent' && !m.pending && m.text.trim() && (!m.turn || last.input.turn === m.turn)) {
+      last.replies.push(m.text)
     }
-  } else {
-    let msgIdx = 0
-    for (const b of buckets) {
-      if (!b.userText && msgIdx < msgUsers.length) {
-        b.userText = msgUsers[msgIdx]
-      }
-      if (b.userText) msgIdx++
+  }
+  const indexed = new Map(transcript.filter(({ input }) => input.turn).map(turn => [turn.input.turn, turn]))
+  const extra = transcript.length - buckets.length
+  if (extra > 0 && buckets.every((b, i) => {
+    const { input } = transcript[extra + i]
+    return input.turn ? input.turn === b.id : !b.userText || b.userText === input.text
+  })) {
+    const missing = transcript.slice(0, extra).map(({ input }, i) => ({
+      id: input.turn ?? `msg-${i}`, userText: input.text, events: [],
+    }))
+    buckets.unshift(...missing)
+    incomplete = true
+    warnings.push('partial_thread')
+  }
+  const replyTexts: string[] = []
+  for (const [i, b] of buckets.entries()) {
+    const local = indexed.get(b.id) ?? (indexed.size === 0 && transcript.length === buckets.length ? transcript[i] : undefined)
+    const matched = local && (!b.userText || b.userText === local.input.text) ? local : undefined
+    if (!b.userText && matched) b.userText = matched.input.text
+    const captured = b.events.filter(ev => ev.kind === 'reply' && ev.ok)
+    if (captured.length && captured.every(ev => ev.text?.trim())) {
+      for (const ev of captured) replyTexts.push(redact(ev.text!))
+    } else if (matched?.replies.length) {
+      for (const text of matched.replies) replyTexts.push(redact(text))
+    } else if (captured.length) {
+      incomplete = true
+      warnings.push('missing_reply')
     }
   }
 
@@ -377,16 +488,6 @@ export function exportTraceScenario(agent: string, messages: Message[], events: 
   if (missingInput) {
     incomplete = true
     warnings.push('missing_input')
-  }
-
-  const replyTexts: string[] = []
-  for (const m of messages) {
-    if (m.role === 'agent' && m.text.trim() !== '' && !m.pending) replyTexts.push(redact(m.text))
-  }
-  if (replyTexts.length === 0) {
-    for (const ev of events) {
-      if (ev.kind === 'reply' && ev.ok && ev.text?.trim()) replyTexts.push(redact(ev.text))
-    }
   }
 
   const llmMocks: Array<{ match: string; text: string; inTok?: number; outTok?: number; reasTok?: number; truncated?: boolean; multiInTurn?: boolean }> = []
@@ -437,6 +538,8 @@ export function exportTraceScenario(agent: string, messages: Message[], events: 
   const lines = [
     '# Generated draft. Review mock outputs, redactions, and message matching before running.',
     ...(incomplete ? ['# NOTE: Marked incomplete — verify multi-call turns, repeated tools, or missing payloads.'] : []),
+    ...(warnings.includes('partial_thread') ? ['# TODO: Some earlier messages have no trace. Check their mocks and operations.'] : []),
+    ...(warnings.includes('missing_reply') ? ['# TODO: Some replies were not captured. Add the missing expectations.'] : []),
     ...(redactedCount > 0 ? [`# NOTE: Redacted ${redactedCount} secret-like value(s) from captured payloads.`] : []),
     ...(includeAgent ? ['agent: ' + yamlAgent(target)] : []),
     ...(missingInput ? ['# TODO: input was not captured. Replace the empty message.'] : []),
@@ -514,6 +617,8 @@ export function buildRunFromLiveThread(
     const turn = events.at(-1)?.turn
     events = events.filter((event) => event.turn === turn)
   }
+  const turn = events.find(event => event.turn)?.turn
+  if (turn && messages.some(message => message.turn)) messages = messages.filter(message => message.turn === turn)
   const lastInput = messages.findLastIndex((message) => message.role === 'you')
   messages = lastInput >= 0 ? messages.slice(lastInput) : []
   const sends: string[] = []
@@ -570,6 +675,10 @@ function sameStep(a: TraceEvent, b: TraceEvent): boolean {
     (a.op ?? '') === (b.op ?? '') &&
     (a.tool ?? '') === (b.tool ?? '') &&
     (a.model ?? '') === (b.model ?? '') &&
+    a.exit_code === b.exit_code &&
+    !!a.timed_out === !!b.timed_out &&
+    (a.job_state ?? '') === (b.job_state ?? '') &&
+    a.http_status === b.http_status &&
     a.ok === b.ok &&
     (a.err ?? '') === (b.err ?? '')
   )

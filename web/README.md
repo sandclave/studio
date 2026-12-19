@@ -151,11 +151,14 @@ switcher live in the connection pill in the command bar.
 ### Loop editor
 
 Multi-file TypeScript loop editing lives in **Projects** (and shared packages /
-built-in overrides in **Configuration → Plugins**). Diagnostics, completion, and
-hover come from the TypeScript analyzer (`src/script`): the chunk contract
-(`// af-prelude-version: 2`, `sandclave:loops/v1` module resolution, a top-level `loop()`), unknown prelude names with
-"did you mean", capability checks against the agent's effective capabilities,
-and Sandclave-specific hazards; `src/script` also powers `composition.ts`,
+built-in overrides in **Configuration → Plugins**). With **Semantic assist**
+enabled, a local worker checks the active file against the bundled declarations,
+ES2020 library, draft files and available packages. The browser worker uses
+the JavaScript language service (`typescript-browser`, TypeScript 5.9). The
+Studio build uses the project's TypeScript 7 compiler. The lightweight analyzer
+in `src/script` checks the prelude directive, imports, entry point, unknown
+prelude names, capabilities and Sandclave-specific hazards even when Semantic
+assist is off. It also powers `composition.ts`,
 `standardLoops.generated.ts`, Loop Flow CFG (`loopFlow.ts`), and static
 Topology extraction (`topology.ts`). The runtime's **Validate** is still the
 authoritative compile.

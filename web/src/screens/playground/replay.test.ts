@@ -1,12 +1,12 @@
 import { parse } from 'yaml'
 import { describe, expect, it } from 'vitest'
 import type { TraceEvent } from '@/api/types'
-import type { Message } from './model'
+import { retainReplayEvents, transcriptFromTrace, type Message } from './model'
 import {
   buildRunFromLiveThread,
   compareRuns,
-  exportTraceScenario, portableScenario,
-  findCandidateCallSites,
+  exportDraftScenario, exportTraceScenario, portableScenario,
+  findCandidateCallSites, findErrorSite,
   sliceTraceAt,
   starterScenarioYAML,
   traceToScenarioYAML,
@@ -24,6 +24,17 @@ const sampleEvents: TraceEvent[] = [
 ]
 
 describe('playground replay helpers', () => {
+  it('links QuickJS frames to the first matching draft file and line', () => {
+    const files = { 'loop.ts': 'first()', 'lib/first.ts': 'function first() {\n  fail()\n}' }
+    const message = 'Error: fail\n    at handler (sandclave:loops/v1:430:38)\n    at first (lib/first.ts:2:3)\n    at loop (loop.ts:1:1)'
+    expect(findErrorSite(files, message)).toEqual({ file: 'lib/first.ts', line: 2, col: 3, snippet: 'fail()' })
+    expect(findErrorSite({ 'assistant.ts': 'bad' }, 'SyntaxError\n    at inline.ts:1:3')?.file).toBe('assistant.ts')
+    for (const frame of ['loop.ts:2:2', '/tmp/loop.ts:1:3', 'inline.ts:1:2', 'unknown.ts:1:1']) {
+      expect(findErrorSite(files, 'Error\n    at foo (' + frame + ')')).toBeUndefined()
+    }
+    expect(findErrorSite(files, 'Error mentioning loop.ts:1')).toBeUndefined()
+  })
+
   it('makes the local loop authoritative for CLI exports', () => {
     const yaml = portableScenario('loop_source: private\npackages: {x: /private}\nexpect: [hi]', '../src/chat.ts')
     expect(parse(yaml)).toEqual({ loop: '../src/chat.ts', expect: ['hi'] })
@@ -112,6 +123,65 @@ describe('playground replay helpers', () => {
 })
 
 describe('replay evidence', () => {
+  it.each([false, true])('pairs both echo turns before and after refresh with payload capture %s', capture => {
+    const messages: Message[] = ['one', 'one', 'two', 'two'].map((text, id) => ({
+      id, turn: id < 2 ? 't1' : 't2', text, role: id % 2 ? 'agent' : 'you', at: new Date(),
+    }))
+    const turn = (tid: string, text: string) => [sampleEvents[0], sampleEvents[4], sampleEvents[5]].map(ev =>
+      ({ ...ev, turn: tid, text: capture && ev.kind !== 'turn.end' ? text : undefined }))
+    const first = turn('t1', 'one')
+    const latest = turn('t2', 'two')
+    const before = exportTraceScenario('helper', messages, [...retainReplayEvents([], first), ...latest])
+    const after = exportTraceScenario('helper', messages, [...first, ...latest])
+    expect(before).toEqual(after)
+    expect(before.incomplete).toBe(false)
+    expect(parse(before.yaml)).toMatchObject({
+      messages: [{ text: 'one' }, { text: 'two' }],
+      expect_contains: ['one', 'two'],
+    })
+    const limited = exportTraceScenario('helper', messages, latest)
+    expect(limited.warnings).toContain('partial_thread')
+    expect(parse(limited.yaml)).toEqual(parse(before.yaml))
+  })
+
+  it('keeps mock evidence while discarding previous operation inputs and shell output', () => {
+    const saved = retainReplayEvents([], [
+      { ...sampleEvents[0], kind: 'op.start', op: 'shell.run', text: 'sensitive command' },
+      { ...sampleEvents[1], op: 'shell.run', text: 'sensitive output' },
+      sampleEvents[3],
+    ])
+    expect(JSON.stringify(saved)).not.toContain('sensitive')
+    expect(saved.at(-1)?.text).toContain('Sunny')
+  })
+
+  it('does not assign earlier hidden turns the transcript of a later turn when reopened', () => {
+    const hidden = [sampleEvents[0], sampleEvents[4]].map(ev => ({ ...ev, text: undefined }))
+    const visible = [sampleEvents[0], sampleEvents[4]].map(ev => ({ ...ev, turn: 't2' }))
+    const events = [...hidden, ...visible]
+    const transcript = transcriptFromTrace(events)
+    const result = exportTraceScenario('helper', transcript, events)
+    expect(result.warnings).toEqual(expect.arrayContaining(['missing_input', 'missing_reply']))
+    expect(parse(result.yaml)).toMatchObject({
+      messages: [{ text: '' }, { text: 'hello tool' }],
+      expect_contains: ['Sunny 22C'],
+    })
+    expect(buildRunFromLiveThread('helper', 's1', transcript, hidden).sends).toEqual([])
+  })
+
+  it('flags changed outcomes even if both host calls succeeded', () => {
+    for (const [op, a, b] of [
+      ['shell.run', { exit_code: 0 }, { exit_code: 1 }],
+      ['http.request', { http_status: 200 }, { http_status: 500 }],
+      ['shell.run', {}, { timed_out: true }],
+      ['shell.status', { job_state: 'running' }, { job_state: 'failed' }],
+    ] as const) {
+      const run = (fields: Partial<TraceEvent>) => buildRunFromLiveThread('agent', 's1', [], [{ ...sampleEvents[1], op, ...fields }])
+      const cmp = compareRuns(run(a), run(b))
+      expect(cmp.delta.errorCount).toBe(1)
+      expect(cmp.opDiff[0].status).toBe('changed')
+    }
+  })
+
   it('marks missing input and failed tool mocks instead of inventing successes', () => {
     const yaml = traceToScenarioYAML('helper', [], [
       { ...sampleEvents[1], text: undefined },
@@ -168,5 +238,48 @@ describe('replay evidence', () => {
     expect(sites[0].line).toBe(2)
     expect(sites[1].file).toBe('loop.ts')
     expect(sites[1].line).toBe(3)
+  })
+})
+
+describe('draft regression export', () => {
+  const result = { ok: true, sends: ['hello'], ops: ['search.web', 'llm.chat'], events: [], assertions: [], duration_ms: 12 }
+
+  it('preserves declared input types, mocks and assertions and strips source overrides', () => {
+    const yaml = `
+agent: other
+loop: /private
+loop_source: secret-source
+packages: {local: /private}
+messages: [{type: timer}, {type: request, payload: {text: hi}}]
+llm: [{match: hi, tool_calls: [{name: weather, args: {city: Oslo}}]}]
+tools: {weather: {temperature: 1}}
+ops:
+  search.web: '{"ok":true,"results":[]}'
+  agent.request: '{"payload":{"text":"done"}}'
+expect: []
+expect_ops_exact: [search.web, agent.request]
+`
+    const exp = exportDraftScenario('active', yaml, result)
+    expect(exp.incomplete).toBe(false)
+    const { loop, loop_source, packages, ...reviewed } = parse(yaml)
+    expect(parse(exp.yaml)).toEqual({ ...reviewed, agent: 'active' })
+    expect(parse(exportDraftScenario('', yaml, result).yaml).agent).toBeUndefined()
+  })
+
+  it('adds missing assertions on success and scrubs structured data and encoded JSON', () => {
+    const exp = exportDraftScenario('a', `
+messages: [{text: 'Bearer secretToken12345', payload: {password: 'private value'}}]
+ops:
+  agent.request: '{"payload":{"access_token":"private value"}}'
+`, result)
+    expect(exp.redactedCount).toBe(3)
+    expect(exp.yaml).not.toMatch(/private value|secretToken12345/)
+    const doc = parse(exp.yaml)
+    expect(doc.expect).toEqual(result.sends)
+    expect(doc.expect_ops).toEqual(result.ops)
+    expect(JSON.parse(doc.ops['agent.request']).payload.access_token).toBe('[REDACTED]')
+    const failed = exportDraftScenario('a', 'messages: [{text: hi}]', { ...result, ok: false })
+    expect(failed.incomplete).toBe(true)
+    expect(parse(failed.yaml).expect).toBeUndefined()
   })
 })

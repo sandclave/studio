@@ -52,6 +52,8 @@
   "script.doc.yields": "让出执行",
   "script.doc.yieldsTip": "会挂起会话：请在 loop() 内调用，不要在代码块顶层调用",
   "script.status.checking": "正在检查…",
+  "script.status.lintClean": "仅静态规则检查 · 未发现问题",
+  "script.status.typesUnavailable": "TypeScript 类型检查不可用",
   "script.status.noIssues": "没有问题",
   "script.status.errors": "{errors} 个错误",
   "script.status.warnings": "{warnings} 个警告",

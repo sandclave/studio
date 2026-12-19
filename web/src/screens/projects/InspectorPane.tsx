@@ -2,7 +2,8 @@ import { FileCode2, FlaskConical } from 'lucide-react'
 import type { TraceEvent } from '@/api/types'
 import { Button, Chip } from '@/components/ui'
 import { t } from '@/i18n'
-import { findCandidateCallSites, redactSensitiveText, type CandidateCallSite } from '../playground/replay'
+import { traceFailed, traceOutcome } from '@/lib/trace'
+import { findCandidateCallSites, findErrorSite, redactSensitiveText, type CandidateCallSite } from '../playground/replay'
 import type { DraftTestRun } from './model'
 
 export function InspectorPane({
@@ -18,8 +19,10 @@ export function InspectorPane({
   onEditMock: (scenarioId: string) => void
   onJumpCallSite: (site: CandidateCallSite) => void
 }) {
-  const candidates = selectedEvent?.op ? findCandidateCallSites(loopFiles, selectedEvent.op) : []
+  const frame = findErrorSite(loopFiles, selectedEvent?.err || selectedRun?.result?.error)
+  const candidates = frame ? [frame] : selectedEvent?.op ? findCandidateCallSites(loopFiles, selectedEvent.op) : []
   const redactedText = selectedEvent?.text ? redactSensitiveText(selectedEvent.text) : null
+  const unasserted = selectedRun?.result?.ok && selectedRun.result.assertions.length === 0
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 text-xs">
@@ -27,8 +30,8 @@ export function InspectorPane({
         <div className="space-y-1.5 rounded border border-line bg-surface/40 p-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-semibold text-text">{selectedRun.scenarioName}</span>
-            <Chip tone={selectedRun.result?.ok ? 'success' : 'danger'}>
-              {selectedRun.result?.ok ? t('projects.draftTest.passed') : t('projects.draftTest.failed')}
+            <Chip tone={unasserted ? 'neutral' : selectedRun.result?.ok ? 'success' : 'danger'}>
+              {t(unasserted ? 'projects.draftTest.unasserted' : selectedRun.result?.ok ? 'projects.draftTest.passed' : 'projects.draftTest.failed')}
             </Chip>
             <Chip tone="neutral">{t('projects.draftTest.mocked')}</Chip>
           </div>
@@ -49,9 +52,10 @@ export function InspectorPane({
         <div className="space-y-2 rounded border border-line bg-surface/40 p-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono font-semibold text-text">{selectedEvent.op || selectedEvent.kind}</span>
-            <Chip tone={selectedEvent.ok ? 'success' : 'danger'}>
-              {selectedEvent.ok ? 'ok' : 'err'}
-            </Chip>
+            {traceFailed(selectedEvent)
+              ? <Chip tone="danger">{t('playground.opFailed')}</Chip>
+              : selectedEvent.ok && <Chip tone="success">{t('playground.opComplete')}</Chip>}
+            <span>{traceOutcome(selectedEvent).join(' · ')}</span>
             {selectedEvent.turn && <span className="font-mono text-[11px] text-faint">{selectedEvent.turn}</span>}
           </div>
           {selectedEvent.err && <div className="font-mono text-[11px] text-danger">{selectedEvent.err}</div>}

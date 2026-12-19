@@ -52,6 +52,8 @@
   "script.doc.yields": "yields",
   "script.doc.yieldsTip": "Parks the session: call it inside loop(), not at chunk top level",
   "script.status.checking": "checking…",
+  "script.status.lintClean": "lint only · no issues",
+  "script.status.typesUnavailable": "TypeScript check unavailable",
   "script.status.noIssues": "no issues",
   "script.status.errors": "{errors, plural, one {# error} other {# errors}}",
   "script.status.warnings": "{warnings, plural, one {# warning} other {# warnings}}",

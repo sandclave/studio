@@ -61,28 +61,29 @@ export function useProjectsWorkspace({
 
   // The editor, scenario picker and digest all request the same scenario
   // during a render. Parse each immutable draft only once.
-  const defaultScenarioForAgent = useMemo(() => {
-    const cache = new Map<string, ScenarioDraft>()
-    return (agent: string): ScenarioDraft => {
+  const getScenarios = useMemo(() => {
+    const cache = new Map<string, ScenarioDraft[]>()
+    return (agent: string): ScenarioDraft[] => {
       const cached = cache.get(agent)
       if (cached) return cached
-      const d = drafts[agentDraftKey(agent, false)]
-      const src = d ? (d.loopFiles?.[d.loopEntry] ?? d.loop) : ''
-      const starter = d?.detail?.scenarios?.find(s => s.id === 'starter')
-      const scenarioYaml = catalog.templates?.find(t => t.scenario && lf(t.loop).trim() === src.trim())?.scenario
-      const seeded = scenarioYaml ? { id: 'starter', yaml: lf(scenarioYaml) } : defaultScenarioForSource(src)
-      const scenario = starter && (!d?.dirty || seeded.id === 'sample' || seeded.id === 'echo')
-        ? { ...starter, name: starter.path.split('/').pop()! }
-        : { id: seeded.id, name: `${seeded.id}.yaml`, yaml: seeded.yaml, generated: true }
-      cache.set(agent, scenario)
-      return scenario
-    }
-  }, [drafts, catalog.templates])
-
-  const getScenarios = useCallback(
-    (agent: string): ScenarioDraft[] => {
-      const defaults = [defaultScenarioForAgent(agent)]
       const draft = drafts[agentDraftKey(agent, false)]
+      const src = draft ? (draft.loopFiles?.[draft.loopEntry] ?? draft.loop) : ''
+      const saved = draft?.detail?.scenarios ?? []
+      const starter = saved.find(s => s.id === 'starter')
+      // A source edit must never silently swap out the expected replies.
+      // Keep the saved/template scenario first. Offer a different generated
+      // example separately if the user deliberately switches behavior.
+      const original = lf(draft?.detail?.loop ?? src).trim()
+      const template = draft?.starterYaml || catalog.templates?.find(t => t.scenario && lf(t.loop).trim() === original)?.scenario
+      const defaults: ScenarioDraft[] = []
+      if (starter) defaults.push({ ...starter, name: starter.path.split('/').pop()! })
+      else if (template) defaults.push({ id: 'starter', name: 'starter.yaml', yaml: lf(template), generated: true })
+      if (!defaults.length || draft?.dirty) {
+        const seeded = defaultScenarioForSource(src)
+        if (!defaults.length || (seeded.id !== 'sample' && seeded.id !== 'echo' && seeded.yaml !== defaults[0].yaml)) {
+          defaults.push({ id: seeded.id, name: `${seeded.id}.yaml`, yaml: seeded.yaml, generated: true })
+        }
+      }
       const files = draft && (draft.loopFiles ?? { [draft.loopEntry]: draft.loop })
       if (files && draft && Object.values(files).some((source) => source.includes('onText'))) {
         const commands = findLoopCommands(files, draft.loopEntry)
@@ -92,22 +93,23 @@ export function useProjectsWorkspace({
           defaults.push({ id, name: `${id}.yaml`, yaml: commandScenarioYaml(command, reply), generated: true })
         }
       }
-      const saved = draft?.detail?.scenarios ?? []
       const edited = scenariosByAgent[agent] ?? []
       const combined = new Map(defaults.map((scenario) => [scenario.id, scenario]))
       for (const sc of saved) {
-        if (!combined.has(sc.id) || sc.id !== 'starter') combined.set(sc.id, { ...sc, name: sc.id + '.yaml' })
+        if (sc.id !== 'starter') combined.set(sc.id, { ...sc, name: sc.id + '.yaml' })
       }
       for (const scenario of edited) {
-        // Running a generated scenario records its status. Only a manual YAML
-        // edit should detach the expected reply from its source.
-        if (scenario.generated && combined.get(scenario.id)?.yaml !== scenario.yaml) continue
+        // A new suggestion can replace the same generated example. Keep
+        // the selected test if edits would instead remove it from the list.
+        if (scenario.generated && combined.get(scenario.id)?.yaml !== scenario.yaml &&
+          (combined.has(scenario.id) || activeScenarioByAgent[agent] !== scenario.id)) continue
         combined.set(scenario.id, scenario)
       }
-      return [...combined.values()]
-    },
-    [defaultScenarioForAgent, drafts, scenariosByAgent],
-  )
+      const scenarios = [...combined.values()]
+      cache.set(agent, scenarios)
+      return scenarios
+    }
+  }, [activeScenarioByAgent, catalog.templates, drafts, scenariosByAgent])
 
   const getActiveScenario = useCallback(
     (agent: string): ScenarioDraft => {
@@ -227,6 +229,9 @@ export function useProjectsWorkspace({
       const startIdentity = `${client.displayURL}|${runtime?.cell?.id ?? ''}`
       const seq = ++runSeqRef.current
       setTestingAgent(agent)
+      // Pin even an implicit default. A source edit can change which
+      // example matches a custom loop before the next run.
+      setActiveScenarioByAgent(prev => prev[agent] === sc.id ? prev : { ...prev, [agent]: sc.id })
       setScenariosByAgent((prev) => {
         const cur = new Map((prev[agent] ?? []).map((item) => [item.id, item]))
         cur.set(sc.id, { ...sc, lastStatus: 'running' })
@@ -242,6 +247,7 @@ export function useProjectsWorkspace({
           agent,
           scenarioId: sc.id,
           scenarioName: sc.name,
+          scenarioYaml: sc.yaml,
           digest: built.info.digest,
           sourceInfo: built.info,
           result,
@@ -266,6 +272,7 @@ export function useProjectsWorkspace({
           agent,
           scenarioId: sc.id,
           scenarioName: sc.name,
+          scenarioYaml: sc.yaml,
           digest: built.info.digest,
           sourceInfo: built.info,
           result: null,
@@ -291,6 +298,11 @@ export function useProjectsWorkspace({
 
   const [savingScenario, setSavingScenario] = useState(false)
   const saveScenario = async (agent: string, sc: ScenarioDraft) => {
+    if (savingScenario || (!sc.dirty && sc.revision)) return
+    if (!drafts[agentDraftKey(agent, false)]?.detail?.scenarios) {
+      toast(t('projects.scenarioLocal'), 'warning')
+      return
+    }
     const identity = identityRef.current
     setSavingScenario(true)
     try {

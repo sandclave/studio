@@ -6,6 +6,7 @@ import { AlertTriangle, Code2, Eye, FlaskConical, Plus, Terminal, Trash2 } from 
 import { Button, Chip, Field, Input, Modal, Textarea } from '@/components/ui'
 import { t } from '@/i18n'
 import type { CompositionAnalysis, CompositionIntent, LoopTarget } from '@/script/composition'
+import { missingToolCapabilities } from '@/script/standardTools'
 import { standardLoopsDescriptor, standardLoopsLibrarySource } from '@/script/standardLoops.generated'
 
 const inputClass = 'w-full rounded border border-line bg-bg px-2 py-1.5 text-text'
@@ -13,6 +14,7 @@ const commandPattern = /^\/[a-zA-Z0-9_-]+$/
 
 interface ComposePanelProps {
   analysis: CompositionAnalysis
+  grants: readonly string[] | null
   contacts: string
   persistent: boolean
   entry: string
@@ -135,7 +137,7 @@ function CommandForm({ current, commands, onCancel, onSubmit }: {
 }
 
 export function ComposePanel({
-  analysis, contacts, persistent, entry, activeFile, targetId, onSelectTarget, onOpenEntry, onAddTools, onPlanIntent, onTestCommand, testing, onJumpToConfig, onJumpToSource,
+  analysis, grants, contacts, persistent, entry, activeFile, targetId, onSelectTarget, onOpenEntry, onAddTools, onPlanIntent, onTestCommand, testing, onJumpToConfig, onJumpToSource,
 }: ComposePanelProps) {
   const [implOpen, setImplOpen] = useState(false)
   const [commandForm, setCommandForm] = useState<'new' | Command | null>(null)
@@ -245,11 +247,13 @@ export function ComposePanel({
           </div>
         </>}
         {target && <p className="leading-relaxed text-muted">{t(
-          withHistory ? 'agents.template.standard-assistant-v1.description' :
+          withHistory ? (target.dynamicFields.includes('history') ? 'projects.compose.historyInCode' :
+            target.history === undefined ? 'agents.template.standard-assistant-v1.description' : 'projects.compose.historyConfigured') :
           task ? 'agents.template.standard-agent-v1.description' :
           target.method === 'chat' ? 'projects.compose.chatHelp' :
           target.commands?.length ? (target.canAddCommand ? 'projects.compose.commandHelp' : 'projects.compose.mixedHelp') :
           target.canAddCommand ? 'projects.compose.handlerHelp' : 'projects.compose.turnHelp',
+          { n: target.history ?? 0 },
         )}</p>}
         {showTargetChoice && (
           <label className="block space-y-1">
@@ -315,6 +319,7 @@ export function ComposePanel({
         {toolNames.length === 0 && <p className="text-muted">{t('projects.compose.noTools')}</p>}
         {(allTools ? toolNames : toolNames.slice(0, 5)).map((name) => {
           const tool = toolRows.get(name)
+          const missingCaps = tool ? missingToolCapabilities(tool.id, grants) : []
           return (
             <div key={name} className="flex items-center justify-between gap-2 rounded border border-line bg-bg px-2.5 py-1.5">
               <div className="min-w-0">
@@ -322,7 +327,10 @@ export function ComposePanel({
                   <span className="break-all font-mono">{tool?.id ?? name}</span>
                   {tool && <Chip tone={tool.effect === 'read' ? 'neutral' : 'warning'}>{tool.effect}</Chip>}
                 </div>
-                {target && canEditTools && registered.has(name) && !offered.has(name) && <p className="text-muted">{t('projects.compose.registeredNotOffered')}</p>}
+                {tool && <p className="break-words text-xs text-muted">{t('projects.standard.modelName')} · <code>{tool.name}</code></p>}
+                {target && canEditTools && offered.has(name) && <p className="text-xs text-accent">{t('projects.compose.offered')}</p>}
+                {target && canEditTools && registered.has(name) && !offered.has(name) && <p className="text-xs text-muted">{t('projects.compose.registeredNotOffered')}</p>}
+                {missingCaps.length > 0 && <p className="text-xs text-warning">{t('projects.standard.missing')} · {missingCaps.join(', ')}</p>}
               </div>
               {target && canEditTools && (offered.has(name) ? (
                 <Button size="sm" icon={Trash2} aria-label={t('projects.compose.removeFromChat')}

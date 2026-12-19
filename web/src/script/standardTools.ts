@@ -8,6 +8,13 @@ export type ToolId = keyof typeof standardCatalog.tools
 export const ids = Object.keys(standardCatalog.tools) as ToolId[]
 export const groups = [...new Set(ids.map((id) => standardCatalog.tools[id].group))]
 export const presets = Object.entries(standardCatalog.presets)
+
+export function missingToolCapabilities(id: ToolId, grants: readonly string[] | null) {
+  if (!grants) return []
+  const required = new Set(['tools', standardCatalog.tools[id].capability])
+  return [...required].filter(cap => !grants.includes(cap))
+}
+
 type Options = Record<string, unknown>
 
 export function configure(id: ToolId, options: Options) {

@@ -37,6 +37,7 @@ export interface DraftTestRun {
   agent: string
   scenarioId: string
   scenarioName: string
+  scenarioYaml: string
   digest: string
   sourceInfo: DraftTestSourceInfo
   result: LoopTestResult | null
@@ -58,6 +59,8 @@ export interface AgentDraft {
   dirty: boolean
   // Keep the new draft's chat composer through first apply, isolated from other agents.
   runKey?: string
+  // A template's regression scenario belongs to the draft even after source edits.
+  starterYaml?: string
   liveOnly?: boolean
   revision?: string
   mtime: number
@@ -225,6 +228,7 @@ export function newAgentDraft(catalog: Catalog, template: Template | null, proje
     name: NEW_DRAFT, spawn: false, detail: null, form, loop: lf(template?.loop),
     loopFiles: null, loopEntry: 'loop.ts', instructions: lf(template?.instructions),
     yaml: buildYAML(form, null), rawDirty: false, dirty: false, mtime: 0,
+    starterYaml: lf(template?.scenario),
   }
 }
 

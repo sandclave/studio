@@ -181,6 +181,8 @@
   "playground.replayFail": "场景未通过",
   "playground.replayDuration": "{ms}ms",
   "playground.replaySends": "输出",
+  "playground.replayRules": "按调用顺序使用的模型规则",
+  "playground.replayRuleMiss": "未匹配",
   "playground.replayAssertions": "断言",
   "playground.replayTrace": "场景追踪",
   "playground.replayNoResult": "在上方编辑 sandclave loop-test YAML，然后点击“运行场景”，即可确定性执行并查看完整追踪。",

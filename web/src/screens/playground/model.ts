@@ -42,6 +42,8 @@ export interface MessageApproval {
 
 export interface Message {
   id: number
+  /** Runtime turn ID, when available, for aligning the chat with its trace. */
+  turn?: string
   role: Role
   text: string
   at: Date
@@ -142,6 +144,17 @@ export function appendEvent(events: TraceEvent[] | null, ev: TraceEvent): TraceE
   return [...list, ev]
 }
 
+// Bound the local replay history like the default trace ring. Drop inputs,
+// command output and errors when a turn leaves the live Trace view.
+export function retainReplayEvents(prior: TraceEvent[], events: TraceEvent[]): TraceEvent[] {
+  const evidence = events.flatMap(ev => {
+    if (ev.kind === 'turn.start' || ev.kind === 'reply' || ev.kind === 'turn.skip') return [ev]
+    if (ev.kind !== 'op.end') return []
+    return [{ ...ev, err: undefined, text: ev.op === 'llm.chat' ? ev.text : undefined }]
+  })
+  return [...prior, ...evidence].slice(-2000)
+}
+
 /** Go's appendReply: the first reply fills the bubble, later ones follow a blank line. */
 export function joinReply(current: string, text: string): string {
   return current === '' ? text : current + '\n\n' + text
@@ -163,14 +176,14 @@ export function transcriptFromTrace(events: TraceEvent[]): Message[] {
   for (const ev of events) {
     if (!ev.text) continue
     if (ev.kind === 'turn.start') {
-      out.push({ id: messageID(), role: 'you', text: ev.text, at: eventTime(ev), fromTrace: true })
+      out.push({ id: messageID(), turn: ev.turn, role: 'you', text: ev.text, at: eventTime(ev), fromTrace: true })
       replyTurn = ''
     } else if (ev.kind === 'reply' && ev.ok) {
       const last = out[out.length - 1]
       if (last && last.role === 'agent' && replyTurn !== '' && replyTurn === (ev.turn || '')) {
         last.text = joinReply(last.text, ev.text)
       } else {
-        out.push({ id: messageID(), role: 'agent', text: ev.text, at: eventTime(ev), fromTrace: true })
+        out.push({ id: messageID(), turn: ev.turn, role: 'agent', text: ev.text, at: eventTime(ev), fromTrace: true })
         replyTurn = ev.turn || ''
       }
     }

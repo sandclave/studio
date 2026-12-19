@@ -20,6 +20,10 @@ expect_ops: [llm.chat]
 
 Choose **Test draft**. The command supplies the first reply and the mocked model supplies the second. Rerun after changing the source.
 
+For each `llm.chat` call, the first `llm` rule whose `match` occurs literally in any input message wins. If none match, the first entry without a `match` supplies the fallback. With only conditional rules, a miss fails the scenario even if the loop catches the error. Older runtimes used the last unmatched rule, so add an explicit fallback if you want that behavior.
+
+**LLM rules in call order** shows the position of each selected rule in the scenario’s `llm` list. For example, `#3 → #2 → #1` in the starter means the third entry requested the file, the second read the result and the first answered the follow-up. Older runtimes omit this information.
+
 ## Test a behavior preset
 
 Choose a [built-in behavior](built-in-loops.md) and open **Mock scenario**. Studio generates inputs and assertions for the selected behavior. Change the settings, review the diff and rerun **Test draft**. Editing or saving a scenario keeps that copy independent of future settings changes.
@@ -68,6 +72,10 @@ expect:
 ```
 
 Check the captured replies in order. A mismatch on the second reply can point to an extra send in the first turn. **Unasserted** means no assertions ran. **Stale** means the draft or scenario has changed since the run.
+
+In **Inspector**, check the first failed event. In **Tests**, select a file and line to jump to the exception in the current draft. When no source frame is available, Studio looks for calls to the first failed operation. If several lines call it, check the trace for the matching arguments.
+
+**Export regression** starts from the selected run’s scenario, preserving message types, payloads, mocks and assertions. For a successful run, Studio adds reply or operation checks where missing. Review the preview and replace masked values with test data before saving.
 
 Keep `loop:` and `loop_source:` out of draft scenarios. The editor supplies the source. Check the source label and any warnings about unsaved YAML or shared packages. Draft testing requires a compatible runtime and leaves the live definition unchanged.
 
@@ -119,7 +127,7 @@ Details stay in the session’s trace buffer until evicted or cleared. Anyone wh
 
 1. In **Flow**, identify the branch that ran. In **Trace**, find the first failed operation or safety decision. Check its duration and errors before investigating later events.
 2. Scrub through captured events to inspect their order. Moving the cursor does not reissue requests. Payload capture is optional, so a blank message in the trace alone cannot tell you what the model saw.
-3. Use **From thread** in **Replay & Eval** as a starting point. Review missing payloads, redact sensitive values and supply mock responses. Add `expect` for replies and `expect_ops` for operation order.
-4. Run the scenario twice with one controlled change. Compare replies and operation order first. Mocked token counts and timings cannot establish live performance.
+3. Use **From thread** in **Replay & Eval** to include available turns from the open thread. Earlier turns can be missing after trace eviction or when reopening a thread without captured text. Check the inputs and expected replies together, redact sensitive values and supply missing mock responses.
+4. Run the scenario twice with one controlled change. In **Compare**, check replies, operation order, shell exit codes, timeouts, job states and HTTP statuses. Mocked token counts and timings cannot establish live performance.
 
 For channel delivery problems, check **Event Center** for a skipped or dropped message. See [Studio trace settings](configuration.md#studio--agent-builder-playground-and-trace) before enabling payload capture. Captured text can include sensitive data.

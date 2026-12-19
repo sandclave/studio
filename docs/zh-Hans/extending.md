@@ -92,6 +92,8 @@ files: [greeting.ts, index.ts]
 
 没有 manifest 时，`*.ts` 和 `*.js` 会递归按字典序加载（跳过点文件和 `node_modules`）。包和多文件循环目录（`agents.<name>.loop: ./loops/my-agent`，省略 `entry:` 时自动推断入口）共用同一套加载器，支持相对导入（`// af-import: ./helper`）和 ES import 语法（`import { a } from './helper'`、`import type { ... } from './types'`；不支持 `* as ns`）。它们是源码组合，共用会话的 QuickJS-NG VM 状态和能力集。`package:<name>` 也可以直接作为智能体的 `loop:` 引用。改动包或多文件包中的任意文件，都会重启使用它的会话。
 
+顶层辅助函数要使用不同的名称。两个文件中未导出的 `format` 函数也共享作用域。使用具名导入或导出时，运行时会指出重名声明的两个位置。可以重命名其中一个函数，或将其移入调用方函数。Studio 的**提取辅助函数**会预览两个文件的改动，并拒绝覆盖已有文件。请选择只依赖全局名称的完整表达式语句，也可以先创建空函数，再自行传入局部变量。
+
 运行时还内置了两个标准包：`sandclave:loops/v1`（通过 `import { loops } from "sandclave:loops/v1"` 引入，参见[编写脚本循环](standard-loops.md)）与 `standard_tools`（由 `tool.use(...)` / `tool.set(...)` / `tool.builtin(...)` 自动加载，或通过 `// af-import: standard_tools` 引入，参见[标准工具](standard-tools.md)）。
 
 ## 4. 哪些还得靠 Go

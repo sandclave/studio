@@ -181,6 +181,8 @@
   "playground.replayFail": "Scenario failed",
   "playground.replayDuration": "{ms}ms",
   "playground.replaySends": "Outputs",
+  "playground.replayRules": "LLM rules in call order",
+  "playground.replayRuleMiss": "no match",
   "playground.replayAssertions": "Assertions",
   "playground.replayTrace": "Scenario trace",
   "playground.replayNoResult": "Edit the sandclave loop-test YAML above and click Run scenario to execute deterministically and inspect its trace.",

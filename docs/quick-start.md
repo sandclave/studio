@@ -53,6 +53,8 @@ function loop() {
 
 Open `assistant` in **Projects → Agents** and choose **Test draft**. The starter scenario calls `/help`, simulates a read of README.md and asks a follow-up. Look for `Juniper` in both model replies. The test uses a mock model and file, leaving the live project untouched.
 
+Change just the `/help` reply and run the same test again. Check the filename beside **Test draft**. The first expectation should fail. Choose **Edit mock**, update that expectation and rerun the test. With the cursor in the mock, **Ctrl+S** or **Cmd+S** saves only the scenario. Use **Apply & save** when you want the live agent to use the edited loop.
+
 ## Where to go next
 
 - [Add a command in Studio](built-in-loops.md) and check the reply without saving.

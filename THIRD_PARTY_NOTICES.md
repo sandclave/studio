@@ -9,6 +9,10 @@ Version 1.1:
 - **JetBrains Mono** (`@fontsource-variable/jetbrains-mono`)
   Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
 
+## TypeScript
+
+The editor worker includes TypeScript 5.9.3, copyright Microsoft Corporation, licensed under Apache-2.0. The web and desktop builds include its license and notices under `licenses/typescript/`.
+
 ## SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 
 ```text

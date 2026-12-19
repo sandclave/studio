@@ -4,7 +4,7 @@ import { DialogComparison, DialogPreview, catalogRow } from './DialogPreview'
 import { errorMessage } from '@/api/client'
 import { useClient } from '@/state/session'
 import { t } from '@/i18n'
-import { declaredStandardNames, configure, detached, editRegistration, groups, ids, mockToolRequest, presets, registration, registrations, type ToolId } from '@/script/standardTools'
+import { declaredStandardNames, configure, detached, editRegistration, groups, ids, missingToolCapabilities, mockToolRequest, presets, registration, registrations, type ToolId } from '@/script/standardTools'
 import { standardCatalog, standardToolsDigest } from '@/script/standardTools.generated'
 import type { CompositionIntent } from '@/script/composition'
 
@@ -50,7 +50,7 @@ export function StandardToolsDialog(props: Props) {
   const target = 'tools/' + spec.name + '.ts'
   const blocked = !compatible || old?.kind === 'set' || old?.kind === 'custom' || (!old && registered.has(spec.name)) ||
     existing.filter(entry => entry.id === id).length > 1 || (!!old && !old.options && !old.detached)
-  const missing = [...new Set(['tools', spec.capability])].filter(cap => capabilities && !capabilities.includes(cap))
+  const missing = missingToolCapabilities(id, capabilities)
   let options: Record<string, unknown> = {}
   let params: unknown
   let problem = ''
@@ -216,11 +216,16 @@ export function StandardToolsDialog(props: Props) {
           <div className="grid gap-x-5 @min-[36rem]:grid-cols-2">
             {(members as readonly ToolId[]).map(member => {
               const tool = standardCatalog.tools[member]
+              const missing = missingToolCapabilities(member, capabilities)
               return (
                 <div key={member} className="flex min-w-0 items-center gap-2 border-b border-line py-3">
-                  <Checkbox className="flex-1" wrap mono label={member} checked={!excluded.includes(member)}
-                    onChange={checked => setPresetExcludes({ ...presetExcludes, [preset]: checked
-                      ? excluded.filter(x => x !== member) : [...excluded, member] })} />
+                  <div className="min-w-0 flex-1">
+                    <Checkbox wrap mono label={member} checked={!excluded.includes(member)}
+                      onChange={checked => setPresetExcludes({ ...presetExcludes, [preset]: checked
+                        ? excluded.filter(x => x !== member) : [...excluded, member] })} />
+                    <p className="break-words text-xs text-muted">{label('modelName')} · <code>{tool.name}</code></p>
+                    {!excluded.includes(member) && missing.length > 0 && <p className="text-xs text-warning">{label('missing')} · {missing.join(', ')}</p>}
+                  </div>
                   {registered.has(tool.name) && <Chip tone="neutral">{label('registered')}</Chip>}
                   <Chip tone={tool.effect === 'read' ? 'neutral' : 'warning'}>{tool.effect}</Chip>
                 </div>
@@ -232,12 +237,15 @@ export function StandardToolsDialog(props: Props) {
         <section className="space-y-5">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-muted">{label('toolId')}</span>
               <h3 className="break-all font-mono text-lg font-semibold">{id}</h3>
               <Chip tone={spec.effect === 'read' ? 'neutral' : 'warning'}>{spec.effect}</Chip>
               {registered.has(spec.name) && <Chip tone="neutral">{label('registered')}</Chip>}
+              {selected.includes(id) && <Chip tone="accent">{label('selected')}</Chip>}
             </div>
+            <p className="break-words text-sm text-muted">{label('modelName')} · <code className="text-text">{spec.name}</code></p>
             <p className="leading-relaxed">{spec.description}</p>
-            <p className="break-words text-sm text-muted"><code>{spec.name}</code> · {spec.capability} · ~{tokens} {label('tokens')}</p>
+            <p className="break-words text-sm text-muted">{spec.capability} · ~{tokens} {label('tokens')}</p>
           </div>
           {missing.length > 0 && <Banner tone="warning">{label('missing')} · {missing.join(', ')}</Banner>}
           {blocked && compatible && <Banner tone="warning">{label('manual')}</Banner>}

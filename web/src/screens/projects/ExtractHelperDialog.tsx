@@ -2,32 +2,26 @@ import { DialogPreview } from './DialogPreview'
 import { useState } from 'react'
 import { Button, Field, Input, Modal } from '@/components/ui'
 import { t } from '@/i18n'
+import { extractHelper, type HelperEdit, type HelperSource } from './extractHelper'
 
 export function ExtractHelperDialog({
-  open,
-  selectedCode,
+  source,
   onClose,
   onExtract,
 }: {
-  open: boolean
-  selectedCode: string
+  source: HelperSource
   onClose: () => void
-  onExtract: (filePath: string, fnName: string) => void
+  onExtract: (edit: HelperEdit) => void
 }) {
   const [fnName, setFnName] = useState('helperStep')
   const [filePath, setFilePath] = useState('lib/helpers.ts')
-  const cleanFn = fnName.replace(/[^A-Za-z0-9_$]/g, '') || 'helperStep'
-  const cleanFile = filePath.trim() || 'lib/helpers.ts'
-  const importPath = './' + cleanFile.replace(/\.ts$/i, '')
-
-  const previewHelper = `// af-prelude-version: 2\nexport function ${cleanFn}(): void {\n  ${selectedCode.trim() || '// ...'}\n}\n`
-  const previewCall = `import { ${cleanFn} } from '${importPath}'\n// ... ${cleanFn}()`
+  const edit = extractHelper(source, filePath, fnName.trim())
 
   return (
-    <Modal open={open} onClose={onClose} title={t('projects.extract.title')} width={760}
+    <Modal open onClose={onClose} title={t('projects.extract.title')} width={760}
       footer={<>
         <Button onClick={onClose}>{t('common.cancel')}</Button>
-        <Button variant="primary" onClick={() => { onExtract(cleanFile, cleanFn); onClose() }}>
+        <Button variant="primary" disabled={'errorKey' in edit} onClick={() => { if ('files' in edit) { onExtract(edit); onClose() } }}>
           {t('projects.extract.apply')}
         </Button>
       </>}>
@@ -40,8 +34,11 @@ export function ExtractHelperDialog({
             <Input mono value={filePath} onChange={e => setFilePath(e.target.value)} />
           </Field>
         </div>
-        <DialogPreview title={t('projects.extract.previewHelper', { file: cleanFile })}>{previewHelper}</DialogPreview>
-        <DialogPreview title={t('projects.extract.previewImport')}>{previewCall}</DialogPreview>
+        {'errorKey' in edit ? <p role="alert" className="text-danger">{t(edit.errorKey)}</p> : <>
+          {source.selection.from === source.selection.to && <p className="text-sm text-muted">{t('projects.extract.empty')}</p>}
+          <DialogPreview title={t('projects.extract.previewHelper', { file: edit.path })}>{edit.files[edit.path]}</DialogPreview>
+          <DialogPreview title={t('projects.extract.previewImport', { file: source.activeFile })}>{edit.files[source.activeFile]}</DialogPreview>
+        </>}
       </div>
     </Modal>
   )

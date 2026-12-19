@@ -56,6 +56,8 @@ Open **Playground**, select `assistant` and send `/help`. The starter can edit f
 3. In **Edit mock**, change only the first expected reply to match. Run **Test draft** again. Playground still serves the original help text.
 4. Choose **Apply & save** and **Save scenario**. Send `/help` again to verify the new reply.
 
+With the cursor in either mock editor, **Ctrl+S** or **Cmd+S** saves just that scenario. Use **Download YAML** if the agent has no scenario storage. The loop editor’s save shortcut applies agent changes, so check the focused editor before saving.
+
 For a standalone project, run `./sandclave loop test first-agent/scenarios/assistant.yaml` again to check the saved loop and scenario together.
 
 ## Choose and test a behavior

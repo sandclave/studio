@@ -266,6 +266,8 @@ export interface LoopTestResult {
   duration_ms: number
   sends: string[]
   ops: string[]
+  /** One-based llm rule numbers in call order, 0 for no match. */
+  llm_rules?: number[]
   assertions: LoopTestAssertion[]
   events: TraceEvent[]
 }

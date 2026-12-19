@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TraceEvent } from '@/api/types'
 import { traceDetails, traceExcerpt } from './traceDetails'
-import { aggregateTraceEvents, formatTraceDuration, traceFailed, tracePreview, traceRaw } from './trace'
+import { aggregateTraceEvents, formatTraceDuration, traceFailed, traceForInspection, traceOutcome, tracePreview, traceRaw } from './trace'
 
 function ev(seq: number, kind: string, extra: Partial<TraceEvent> = {}): TraceEvent {
   return {
@@ -14,6 +14,19 @@ function ev(seq: number, kind: string, extra: Partial<TraceEvent> = {}): TraceEv
     ...extra,
   }
 }
+
+it('opens the actual failed operation, ignoring neutral starts, and falls back to a completed operation', () => {
+  const start = ev(1, 'turn.start', { ok: false })
+  const first = ev(2, 'op.start', { op: 'session.state.get', ok: false })
+  const success = ev(3, 'op.end', { op: 'session.state.get' })
+  const failure = ev(4, 'op.end', { op: 'shell.run', exit_code: 1 })
+  expect(traceForInspection([])).toBeNull()
+  expect(traceFailed(start)).toBe(false)
+  expect(traceForInspection([start, first, success])).toBe(success)
+  expect(traceForInspection([start, first, success, failure])).toBe(failure)
+  expect(traceOutcome(failure)).toEqual(['Exit 1'])
+  expect(traceOutcome(ev(5, 'op.end', { http_status: 500 }))).toEqual(['HTTP 500'])
+})
 
 describe('formatTraceDuration', () => {
   it('formats undefined, zero, ms, seconds, and minutes cleanly', () => {

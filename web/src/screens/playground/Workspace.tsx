@@ -157,13 +157,13 @@ export function Workspace({ client, agents, reloadAgents }: { client: Client; ag
   }
 
   const seedScenarioFromThread = () => {
-    if (s.events?.length) void replaceScenario(traceToScenarioYAML(agent, s.messages, s.events))
+    if (s.events?.length) void replaceScenario(traceToScenarioYAML(agent, s.messages, s.replayEvents()))
   }
 
   const openReplayTab = () => {
     setReplayVisited(true)
     if (scenarioYAML === undefined) {
-      setScenarioYAML(s.events?.length ? traceToScenarioYAML(agent, s.messages, s.events) : starterScenarioYAML(agent))
+      setScenarioYAML(s.events?.length ? traceToScenarioYAML(agent, s.messages, s.replayEvents()) : starterScenarioYAML(agent))
     }
     setMainTab('replay')
   }

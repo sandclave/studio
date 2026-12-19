@@ -2,22 +2,9 @@
 
 来写一个项目助手。它能回答问题，在本地处理 `/help`，还可以按需读取 README。在 Studio 中新建**文本助手**草稿，打开**循环**。每一步都用新示例替换整个入口文件。两次测试都使用模拟回复，无需 API 密钥。
 
-## 回答问题
-
-```ts
-// af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
-
-function loop() {
-  loops.chat();
-}
-```
-
-`chat` 等待用户发来问题，调用模型，再把答案发回去。每收到一条非空文本，它就重复这个过程。模型会看到智能体指令和当前问题。如果需要根据上文回答追问，请用 [`loops.assistant`](standard-loops.md#loopsassistant)。
-
 ## 自己处理一条命令
 
-普通问题仍交给模型。遇到 `/help` 时，直接返回帮助文本。
+让 `onText` 接收消息并发出你返回的回复。遇到 `/help` 时，直接返回帮助文本，其他问题交给模型。
 
 ```ts
 // af-prelude-version: 2
@@ -33,6 +20,10 @@ function loop() {
 
 从外往里读这段代码。**`onText` 负责接收消息和发送回复**。中间的函数决定返回什么。**`turn` 负责处理一个问题**，需要工具时可以多次调用模型。返回结果后，`onText` 就会发出回复。如果再调用 `session.send`，用户可能收到两条回复。
 
+要让模型参考最近的对话，把 `loops.turn(msg.text)` 换成 `loops.respond(msg, { history: 12 })`，并配置记忆权限和配置文件。`respond` 读取并保存对话，仍由 `onText` 发送回复。自己编写 `session.inbox()` 循环时，需自行调用 `session.send()` 发送回复。
+
+**语义辅助**默认开启。试着把 `msg.text` 写成 `msg.txt`，然后查看**问题**中的类型提示并改回原文。Studio 在本地检查当前文件。运行时的**验证**会另外检查脚本能否编译。
+
 将下面的内容粘贴到**模拟场景**，点击**测试草稿**。在**结果**中应看到两条回复和一次 `llm.chat`。将测试中的 `/help` 改成 `/other` 再运行一次。多出来的模型调用会导致断言失败。
 
 ```yaml
@@ -44,6 +35,21 @@ llm:
 expect: ["Ask about the project.", "A release tracker."]
 expect_ops_exact: [llm.chat]
 ```
+
+## 回答问题
+
+每条非空文本都交给模型时，可以简化为下面的循环。
+
+```ts
+// af-prelude-version: 2
+import { loops } from "sandclave:loops/v1";
+
+function loop() {
+  loops.chat();
+}
+```
+
+`chat` 等待用户发来问题，调用模型，再把答案发回去。每收到一条非空文本，它就重复这个过程。模型会看到智能体指令和当前问题。如果需要根据上文回答追问，请用 [`loops.assistant`](standard-loops.md#loopsassistant)。
 
 ## 只在一个分支里开放文件读取
 
