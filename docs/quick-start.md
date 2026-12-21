@@ -4,6 +4,8 @@ Test a personal assistant without a model key. Connect a tool-capable model when
 
 ## Start the runtime
 
+Use Studio and Runtime v0.1.0-rc.1 or newer, or build from source. In an alpha.1 workspace, send `hello` to `echo` to check the connection. Create a fresh workspace with the newer runtime to try `assistant`.
+
 **Desktop** · Under **Local workspaces**, choose **Start locally**. Studio starts the included server and connects automatically. [Send a message](#send-a-message). For a separate server or the browser client, continue below.
 
 Studio is where you edit and test agents. The **runtime** runs their code. With the [runtime binary](getting-started.md#install-guide) in your current folder, open a terminal and run these commands once.

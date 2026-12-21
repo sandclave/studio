@@ -12,6 +12,8 @@ Studio is the web and desktop IDE for [Sandclave](https://github.com/sandclave/s
 
 ## Quick start
 
+Use Studio and Runtime **v0.1.0-rc.1 or newer**, or build both from source. The [alpha.1 quick start](https://github.com/sandclave/studio/blob/v0.1.0-alpha.1/docs/quick-start.md) uses `echo`. If you already have an alpha workspace, create a new one to try `assistant` without changing your existing agents.
+
 **Desktop** — Open [Studio Desktop](https://github.com/sandclave/studio/releases) and choose **Start locally**. Studio starts the bundled runtime and connects to it. Each [local workspace](docs/getting-started.md#local-workspaces) has its own files and SQLite database.
 
 **Browser** — [Start a Sandclave server](https://github.com/sandclave/sandclave#quick-start), then run the web app with Node.js 22.12+ and npm.

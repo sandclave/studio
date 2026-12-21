@@ -121,6 +121,10 @@ func TestPairedWorkspace(t *testing.T) {
 		len(profile.Stores) != 2 || profile.Stores[0].Name != "dialogue" || profile.Stores[1].Name != "facts" {
 		t.Fatal("desktop assistant needs both stores on its live default profile")
 	}
+	help := call("POST", "/admin/api/studio/chat", `{"agent":"assistant","thread":"paired","text":"/help"}`)
+	if help.Code != 200 || !strings.Contains(help.Body.String(), "I can remember preferences") {
+		t.Fatalf("starter /help failed with status %d", help.Code)
+	}
 	chat := call("POST", "/admin/api/studio/chat", `{"agent":"assistant","thread":"paired","text":"hello"}`)
 	if chat.Code != 200 || !strings.Contains(chat.Body.String(), "Choose a chat model") {
 		t.Fatalf("chat %d: %.400s", chat.Code, chat.Body.String())

@@ -1,6 +1,6 @@
 {
   "workspace.title": "Local workspaces",
-  "workspace.intro": "Run Sandclave on this computer. Each workspace has its own agents, settings and SQLite data. Try echo in Playground without a model key.",
+  "workspace.intro": "Each local workspace has its own agents, settings and SQLite data. In a new workspace, send /help to assistant in Playground. No model key is required.",
   "workspace.name": "Workspace name",
   "workspace.start": "Start locally",
   "workspace.create": "Create and open",

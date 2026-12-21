@@ -1,6 +1,6 @@
 {
   "workspace.title": "本地工作区",
-  "workspace.intro": "在本机运行 Sandclave。每个工作区都有独立的智能体、设置和 SQLite 数据。可在试验场中试用 echo，无需模型密钥。",
+  "workspace.intro": "每个本地工作区都有独立的智能体、设置和 SQLite 数据。新建工作区后，在调试台向 assistant 发送 /help 即可试用，无需模型密钥。",
   "workspace.name": "工作区名称",
   "workspace.start": "在本机启动",
   "workspace.create": "创建并打开",
