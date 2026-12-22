@@ -37,7 +37,10 @@ directory manages the native window, the private proxy and optional local runtim
     against GitHub Releases. Windows verifies the versioned setup EXE against
     `SHA256SUMS.txt`, closes Studio, runs the per-user installer and reopens
     the app. macOS and writable Linux installs use the update archives.
-    System-wide `.deb` installs link to the release page.
+    System-wide `.deb` installs link to the release page. Prerelease builds
+    check for newer prereleases and stable releases. Stable builds follow
+    stable releases only. Local build metadata (`+local.…`) does not count
+    toward version ordering.
   - `secrets/status`, `secrets/get`, `secrets/set`, `secrets/delete`: OS
     keychain storage (`windows-credman` via Win32 `advapi32.dll`,
     `macos-keychain` via `/usr/bin/security`, `linux-secret-service` via

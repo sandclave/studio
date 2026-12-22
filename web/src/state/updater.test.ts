@@ -135,6 +135,15 @@ describe('useUpdater auto-update state and background loop', () => {
     expect(desktopMock.applyDesktopUpdate).not.toHaveBeenCalled()
   })
 
+  it('records a failed background check until a successful retry', async () => {
+    useUpdater.setState({ status: statusOf() })
+    desktopMock.checkForUpdates.mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce(statusOf())
+    await useUpdater.getState().check(true)
+    expect(useUpdater.getState().error).toContain('Offline')
+    await useUpdater.getState().check(true)
+    expect(useUpdater.getState().error).toBe('')
+  })
+
   it('runs background checks on interval only while autoCheck is enabled', async () => {
     desktopMock.checkForUpdates.mockResolvedValue(statusOf())
     startAutoUpdateLoop(1000)

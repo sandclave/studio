@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -64,11 +65,12 @@ type githubReleaseAsset struct {
 }
 
 type githubRelease struct {
-	TagName string               `json:"tag_name"`
-	HTMLURL string               `json:"html_url"`
-	Body    string               `json:"body"`
-	Draft   bool                 `json:"draft"`
-	Assets  []githubReleaseAsset `json:"assets"`
+	TagName    string               `json:"tag_name"`
+	HTMLURL    string               `json:"html_url"`
+	Body       string               `json:"body"`
+	Draft      bool                 `json:"draft"`
+	Prerelease bool                 `json:"prerelease"`
+	Assets     []githubReleaseAsset `json:"assets"`
 }
 
 type updater struct {
@@ -165,10 +167,29 @@ func (u *updater) status() updateStatus {
 	return u.st
 }
 
-// check queries GitHub Releases for the newest non-draft release and updates
-// cached status. If the API fails or hits rate limits, it falls back to
-// following GitHub's /releases/latest web redirect. A 404 (no published
-// releases yet) clears any error cleanly.
+// Published tags follow the release workflow. Local build metadata belongs
+// to the installed version only and does not affect version precedence.
+var publishedTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+
+func newestRelease(releases []githubRelease, includePrereleases bool) githubRelease {
+	var best githubRelease
+	for _, rel := range releases {
+		v, valid := parseSemver(rel.TagName)
+		if rel.Draft || !valid || !publishedTag.MatchString(rel.TagName) {
+			continue
+		}
+		if !includePrereleases && (rel.Prerelease || v.pre != "") {
+			continue
+		}
+		if best.TagName == "" || compareVersions(rel.TagName, best.TagName) > 0 {
+			best = rel
+		}
+	}
+	return best
+}
+
+// GitHub's latest endpoint and web redirect both exclude prereleases.
+// Only prerelease installations follow the full release list and Atom feed.
 func (u *updater) check(ctx context.Context) (updateStatus, error) {
 	u.mu.Lock()
 	repo, apiBase, webBase, goos, goarch, cur := u.repo, u.apiBase, u.webBase, u.goos, u.goarch, u.currentVersion
@@ -178,7 +199,14 @@ func (u *updater) check(ctx context.Context) (updateStatus, error) {
 		webBase = defaultGitHubWeb
 	}
 
-	rawURL := apiBase + "/repos/" + repo + "/releases/latest"
+	installed, _ := parseSemver(cur)
+	includePrereleases := installed.pre != ""
+	rawURL := apiBase + "/repos/" + repo + "/releases"
+	if includePrereleases {
+		rawURL += "?per_page=100"
+	} else {
+		rawURL += "/latest"
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return base, err
@@ -188,7 +216,7 @@ func (u *updater) check(ctx context.Context) (updateStatus, error) {
 
 	res, err := u.httpClient.Do(req)
 	if err != nil {
-		if pageSt, pageErr := u.checkReleasePage(ctx, repo, webBase, goos, goarch, cur, base); pageErr == nil {
+		if pageSt, pageErr := u.checkReleasePage(ctx, webBase, base, includePrereleases); pageErr == nil {
 			return pageSt, nil
 		} else {
 			log.Printf("updater: release check failed: api=%v page=%v", err, pageErr)
@@ -199,7 +227,7 @@ func (u *updater) check(ctx context.Context) (updateStatus, error) {
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	if res.StatusCode == http.StatusNotFound {
+	if res.StatusCode == http.StatusNotFound && !includePrereleases {
 		_ = res.Body.Close()
 		base.CheckedAt = now
 		u.setResult(base, "", "")
@@ -209,7 +237,7 @@ func (u *updater) check(ctx context.Context) (updateStatus, error) {
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 		_ = res.Body.Close()
 		apiMsg := summarizeGitHubError(res.StatusCode, body)
-		if pageSt, pageErr := u.checkReleasePage(ctx, repo, webBase, goos, goarch, cur, base); pageErr == nil {
+		if pageSt, pageErr := u.checkReleasePage(ctx, webBase, base, includePrereleases); pageErr == nil {
 			return pageSt, nil
 		} else {
 			log.Printf("updater: GitHub API %d (%s); page fallback failed: %v", res.StatusCode, strings.TrimSpace(string(body)), pageErr)
@@ -218,14 +246,26 @@ func (u *updater) check(ctx context.Context) (updateStatus, error) {
 		}
 	}
 
-	var rel githubRelease
-	decodeErr := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&rel)
+	var releases []githubRelease
+	var decodeErr error
+	if includePrereleases {
+		decodeErr = json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&releases)
+	} else {
+		releases = make([]githubRelease, 1)
+		decodeErr = json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&releases[0])
+	}
 	_ = res.Body.Close()
 	if decodeErr != nil {
 		u.recordError(base, decodeErr.Error())
 		return u.status(), decodeErr
 	}
 
+	rel := newestRelease(releases, includePrereleases)
+	if rel.TagName == "" {
+		base.CheckedAt = now
+		u.setResult(base, "", "")
+		return base, nil
+	}
 	wantAsset := assetNameFor(goos, goarch, rel.TagName)
 	var downloadURL, sumsURL string
 	for _, a := range rel.Assets {
@@ -249,30 +289,26 @@ func (u *updater) check(ctx context.Context) (updateStatus, error) {
 		expectedSHA = sums[wantAsset]
 	}
 
-	next := finalizeUpdateStatus(base, rel.TagName, rel.HTMLURL, rel.Body, wantAsset, downloadURL, cur, now, rel.Draft)
+	next := finalizeUpdateStatus(base, rel.TagName, rel.HTMLURL, rel.Body, wantAsset, downloadURL, now)
 	u.setResult(next, downloadURL, expectedSHA)
 	return next, nil
 }
 
-func finalizeUpdateStatus(base updateStatus, tag, htmlURL, body, wantAsset, downloadURL, cur, checkedAt string, isDraft bool) updateStatus {
-	allowDev := os.Getenv("SANDCLAVE_STUDIO_UPDATE_ALLOW_DEV") == "1"
-	hasUpdate := false
-	if !isDraft && tag != "" && isSemver(tag) && downloadURL != "" {
-		if base.IsDev {
-			hasUpdate = allowDev
-		} else {
-			hasUpdate = compareVersions(tag, cur) > 0
-		}
-	}
-
+func finalizeUpdateStatus(base updateStatus, tag, htmlURL, body, wantAsset, downloadURL, checkedAt string) updateStatus {
+	// A newer release may require a manual install. Only advertise an
+	// in-app install when the platform has a matching download.
 	next := base
 	next.LatestVersion = tag
-	next.UpdateAvailable = hasUpdate
+	if base.IsDev {
+		next.UpdateAvailable = os.Getenv("SANDCLAVE_STUDIO_UPDATE_ALLOW_DEV") == "1"
+	} else {
+		next.UpdateAvailable = compareVersions(tag, base.CurrentVersion) > 0
+	}
 	next.ReleaseURL = htmlURL
 	next.ReleaseNotes = strings.TrimSpace(body)
 	next.AssetName = wantAsset
 	next.CheckedAt = checkedAt
-	if downloadURL == "" && tag != "" {
+	if downloadURL == "" {
 		next.CanSelfUpdate = false
 		if next.ManagedReason == "" {
 			next.ManagedReason = "missing_asset"
@@ -281,10 +317,9 @@ func finalizeUpdateStatus(base updateStatus, tag, htmlURL, body, wantAsset, down
 	return next
 }
 
-// checkReleasePage resolves the latest published tag by following GitHub's
-// /releases/latest redirect (which avoids the REST API rate limit) and probes
-// the release download URL and SHA256SUMS.txt directly.
-func (u *updater) checkReleasePage(ctx context.Context, repo, webBase, goos, goarch, cur string, base updateStatus) (updateStatus, error) {
+// Resolve the tag without the API, then probe assets on the configured host.
+func (u *updater) checkReleasePage(ctx context.Context, webBase string, base updateStatus, includePrereleases bool) (updateStatus, error) {
+	repo, goos, goarch, cur := base.Repo, base.Platform, base.Arch, base.CurrentVersion
 	baseClient := u.httpClient
 	if baseClient == nil {
 		baseClient = &http.Client{Timeout: 20 * time.Second}
@@ -301,6 +336,9 @@ func (u *updater) checkReleasePage(ctx context.Context, repo, webBase, goos, goa
 	}
 
 	latestURL := strings.TrimRight(webBase, "/") + "/" + repo + "/releases/latest"
+	if includePrereleases {
+		latestURL = strings.TrimRight(webBase, "/") + "/" + repo + "/releases.atom"
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
 	if err != nil {
 		return base, err
@@ -314,7 +352,7 @@ func (u *updater) checkReleasePage(ctx context.Context, repo, webBase, goos, goa
 	defer res.Body.Close()
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	if res.StatusCode == http.StatusNotFound {
+	if res.StatusCode == http.StatusNotFound && !includePrereleases {
 		base.CheckedAt = now
 		u.setResult(base, "", "")
 		return base, nil
@@ -325,12 +363,30 @@ func (u *updater) checkReleasePage(ctx context.Context, repo, webBase, goos, goa
 		return base, fmt.Errorf("release page returned HTTP %d", res.StatusCode)
 	}
 
-	var tag string
-	if res.StatusCode >= 300 && res.StatusCode < 400 {
-		tag = extractReleaseTag(res.Header.Get("Location"))
-	} else if res.Request != nil && res.Request.URL != nil {
-		tag = extractReleaseTag(res.Request.URL.String())
+	var releases []githubRelease
+	if includePrereleases {
+		var feed struct {
+			XMLName xml.Name `xml:"feed"`
+			Links   []struct {
+				Href string `xml:"href,attr"`
+			} `xml:"entry>link"`
+		}
+		if err := xml.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&feed); err != nil {
+			return base, err
+		}
+		for _, link := range feed.Links {
+			releases = append(releases, githubRelease{TagName: extractReleaseTag(link.Href)})
+		}
+	} else {
+		var tag string
+		if res.StatusCode >= 300 && res.StatusCode < 400 {
+			tag = extractReleaseTag(res.Header.Get("Location"))
+		} else if res.Request != nil && res.Request.URL != nil {
+			tag = extractReleaseTag(res.Request.URL.String())
+		}
+		releases = []githubRelease{{TagName: tag}}
 	}
+	tag := newestRelease(releases, includePrereleases).TagName
 	if tag == "" {
 		base.CheckedAt = now
 		u.setResult(base, "", "")
@@ -358,7 +414,7 @@ func (u *updater) checkReleasePage(ctx context.Context, repo, webBase, goos, goa
 		}
 	}
 
-	next := finalizeUpdateStatus(base, tag, releaseURL, "", wantAsset, downloadURL, cur, now, false)
+	next := finalizeUpdateStatus(base, tag, releaseURL, "", wantAsset, downloadURL, now)
 	u.setResult(next, downloadURL, expectedSHA)
 	return next, nil
 }

@@ -36,6 +36,10 @@ export function UpdatesSection() {
     badge = <Chip tone="accent">{t('settings.updateAvailable', { version: status.latest_version })}</Chip>
   } else if (status?.is_dev && status.latest_version) {
     badge = <Chip tone="warning">{t('settings.updateDevBuild', { version: status.latest_version })}</Chip>
+  } else if (error || status?.error) {
+    badge = <Chip tone="warning">{t('settings.updateCheckFailed')}</Chip>
+  } else if (status?.checked_at && !status.latest_version) {
+    badge = <Chip>{t('settings.updateNoRelease')}</Chip>
   } else if (status?.checked_at) {
     badge = <Chip tone="success">{t('settings.updateUpToDate')}</Chip>
   } else {

@@ -114,7 +114,9 @@ export const useUpdater = create<UpdaterState>((set, get) => {
         return status
       } catch (err) {
         const msg = errorMessage(err)
-        set({ checking: false, ...(silent ? {} : { error: msg }) })
+        // Keep background failures in Settings so a stale success badge
+        // cannot imply that the most recent check succeeded.
+        set({ checking: false, error: msg })
         return null
       }
     },

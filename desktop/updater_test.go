@@ -28,6 +28,7 @@ func TestCompareVersions(t *testing.T) {
 		{"v0.10.0", "v0.2.0", 1},
 		{"v1.0.0", "v1.0.0-rc.1", 1},
 		{"v1.0.0-rc.2", "v1.0.0-rc.1", 1},
+		{"v0.1.0-rc.1", "v0.1.0-rc.1+local.20261221", 0},
 		{"v0.1.0", "v0.2.0", -1},
 	}
 	for _, c := range cases {
@@ -321,17 +322,17 @@ func TestWindowsInstallerUpdate(t *testing.T) {
 			var base string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/repos/sandclave/studio/releases/latest":
+				case "/repos/sandclave/studio/releases":
 					if arch == "arm64" {
 						w.WriteHeader(http.StatusForbidden)
 						return
 					}
-					_ = json.NewEncoder(w).Encode(githubRelease{TagName: tag, Assets: []githubReleaseAsset{
+					_ = json.NewEncoder(w).Encode([]githubRelease{{TagName: tag, Prerelease: true, Assets: []githubReleaseAsset{
 						{Name: name, BrowserDownloadURL: base + "/download/" + name},
 						{Name: "SHA256SUMS.txt", BrowserDownloadURL: base + "/download/SHA256SUMS.txt"},
-					}})
-				case "/sandclave/studio/releases/latest":
-					http.Redirect(w, r, "/sandclave/studio/releases/tag/"+tag, http.StatusFound)
+					}}})
+				case "/sandclave/studio/releases.atom":
+					_, _ = w.Write([]byte(`<feed><entry><link href="/sandclave/studio/releases/tag/` + tag + `"/></entry></feed>`))
 				case "/download/SHA256SUMS.txt", "/sandclave/studio/releases/download/" + tag + "/SHA256SUMS.txt":
 					_, _ = w.Write([]byte(shaHex(payload) + "  " + name + "\n"))
 				case "/download/" + name, "/sandclave/studio/releases/download/" + tag + "/" + name:
@@ -346,7 +347,7 @@ func TestWindowsInstallerUpdate(t *testing.T) {
 			if err := os.WriteFile(exe, []byte("original"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			u := &updater{repo: defaultUpdateRepo, apiBase: base, webBase: base, currentVersion: "v0.3.0", goos: "windows", goarch: arch,
+			u := &updater{repo: defaultUpdateRepo, apiBase: base, webBase: base, currentVersion: "v0.4.0-beta.1", goos: "windows", goarch: arch,
 				exePath: exe, httpClient: srv.Client(), downloadClient: srv.Client()}
 			st, err := u.check(t.Context())
 			if err != nil || !st.UpdateAvailable || !st.CanSelfUpdate || st.AssetName != name || u.expectedSHA != shaHex(payload) {
@@ -405,5 +406,80 @@ func TestWindowsInstallerFailures(t *testing.T) {
 	}
 	if _, err := os.Stat(staged); !os.IsNotExist(err) {
 		t.Fatal("stale installer", err)
+	}
+}
+
+func TestUpdaterLocalAlphaFindsRC(t *testing.T) {
+	const current = "v0.1.0-alpha.1+local.202612181758.s46c47e9.rb83a92b"
+	const tag = "v0.1.0-rc.1"
+	const asset = "sandclave-studio-linux-amd64.tar.gz"
+	const release = "/sandclave/studio/releases/tag/" + tag
+	const download = "/sandclave/studio/releases/download/" + tag + "/"
+	sum := shaHex([]byte("RC build"))
+	for _, fallback := range []bool{false, true} {
+		name := "api"
+		if fallback {
+			name = "rate limited"
+		}
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				base := "http://" + r.Host
+				switch r.URL.Path {
+				case "/repos/sandclave/studio/releases":
+					if fallback {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					_ = json.NewEncoder(w).Encode([]githubRelease{
+						{TagName: "v0.1.0-alpha.1"},
+						{TagName: "v0.2.0", Draft: true},
+						{TagName: tag, Prerelease: true, HTMLURL: base + release, Assets: []githubReleaseAsset{
+							{Name: asset, BrowserDownloadURL: base + download + asset},
+							{Name: "SHA256SUMS.txt", BrowserDownloadURL: base + download + "SHA256SUMS.txt"},
+						}},
+						{TagName: "nightly"},
+					})
+				case "/sandclave/studio/releases.atom":
+					_, _ = w.Write([]byte(`<feed xmlns="http://www.w3.org/2005/Atom">
+						<entry><link href="https://github.com/sandclave/studio/releases/tag/v0.1.0-alpha.1"/></entry>
+						<entry><link href="https://github.com/sandclave/studio/releases/tag/v0.1.0-rc.1"/></entry>
+					</feed>`))
+				case download + asset:
+					w.WriteHeader(http.StatusOK)
+				case download + "SHA256SUMS.txt":
+					_, _ = w.Write([]byte(sum + "  " + asset + "\n"))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			u := &updater{repo: defaultUpdateRepo, apiBase: srv.URL, webBase: srv.URL, currentVersion: current,
+				goos: "linux", goarch: "amd64", httpClient: srv.Client(), exePath: filepath.Join(t.TempDir(), "sandclave-studio")}
+			st, err := u.check(t.Context())
+			if err != nil || st.IsDev || !st.UpdateAvailable || st.LatestVersion != tag || st.ReleaseURL != srv.URL+release ||
+				u.downloadURL != srv.URL+download+asset || u.expectedSHA != sum {
+				t.Fatalf("local alpha update = %+v, err = %v", st, err)
+			}
+		})
+	}
+}
+
+func TestNewestRelease(t *testing.T) {
+	releases := []githubRelease{
+		{TagName: "v0.1.0-rc.10", Prerelease: true},
+		{TagName: "v0.1.0-rc.2", Prerelease: true},
+		{TagName: "v0.0.9"},
+		{TagName: "v0.1.0", Draft: true},
+		{TagName: "v2.0.0-"},
+	}
+	if got := newestRelease(releases, true).TagName; got != "v0.1.0-rc.10" {
+		t.Errorf("prerelease selection = %q", got)
+	}
+	if got := newestRelease(releases, false).TagName; got != "v0.0.9" {
+		t.Errorf("stable selection = %q", got)
+	}
+	releases = append(releases, githubRelease{TagName: "v0.1.0"})
+	if got := newestRelease(releases, true).TagName; got != "v0.1.0" {
+		t.Errorf("final release selection = %q", got)
 	}
 }
