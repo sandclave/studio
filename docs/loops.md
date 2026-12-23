@@ -4,21 +4,23 @@ Build a project assistant that answers questions, handles `/help` locally and re
 
 ## Answer one command yourself
 
-Let `onText` receive the message and send the reply you return. Handle `/help` locally and pass other questions to the model.
+Create an answer function once. `run` reads messages and sends the reply. Your handler decides when to call `answer(msg)`.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
+
+const answer = chat();
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text === "/help") return "Ask about the project.";
-    return loops.turn(msg.text);
+    return answer(msg);
   });
 }
 ```
 
-**`turn` handles one question**, including any tool exchanges. For follow-ups, configure a memory profile and grant memory access, then use `loops.respond(msg, { history: 12 })`. It reads and saves dialogue. In both cases `onText` sends your return value. Calling `session.send` too can send two replies. If you write your own `session.inbox()` loop, you own delivery and call `session.send` yourself.
+For follow-ups, import [`assistant`](standard-loops.md#assistant) and change just the declaration to `const answer = assistant({ history: 12 });`. Grant memory access and configure a dialogue store. Keep the same handler. Each successful answer goes into history, while the local `/help` branch bypasses it.
 
 **Semantic assist** is on by default. Try typing `msg.txt` in place of `msg.text` and check **Problems** for the correction. Restore the original before testing. Studio checks the active file locally. **Validate** also checks that the Runtime can compile the script.
 
@@ -40,14 +42,14 @@ If every nonblank question should go straight to the model, you can simplify the
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
 
 function loop() {
-  loops.chat();
+  run(chat());
 }
 ```
 
-`chat` waits for a question, asks the model and sends the answer. It repeats for every nonblank user message. The model gets the agent’s instructions and the current question. For follow-ups that depend on earlier answers, use [`loops.assistant`](standard-loops.md#loopsassistant).
+[`chat`](standard-loops.md#chat) creates a function that answers one message at a time. The model gets the agent’s instructions and the current question. `run` calls that function for each nonblank user message.
 
 ## Let one branch read a file
 
@@ -55,19 +57,21 @@ Register the reader once, outside `loop()`. Offer it only on `/docs` questions. 
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
 
 const reader = tool.set([
   tool.builtin("files.read", { fixed: { workspace: "app", max_bytes: 2048 } }),
 ]);
 
+const answer = chat({
+  tools: msg => msg.text.startsWith("/docs ") ? reader : [],
+  maxToolCalls: 1,
+});
+
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text === "/help") return "Use /docs to ask about a file.";
-    if (msg.text.startsWith("/docs ")) {
-      return loops.turn(msg.text, { tools: reader, maxToolCalls: 1 });
-    }
-    return loops.turn(msg.text);
+    return answer(msg);
   });
 }
 ```
@@ -98,10 +102,30 @@ expect_ops_exact: [llm.chat, tools.list, llm.chat, files.read, llm.chat]
 
 ## Adapt the same loop
 
-| What should change? | For every message | Inside `onText` |
-| --- | --- | --- |
-| Answer independently | [`chat`](standard-loops.md#loopschat) | [`turn(msg.text)`](composable-helpers.md#loopsturn) |
-| Include recent dialogue | [`assistant`](standard-loops.md#loopsassistant) | [`respond(msg)`](composable-helpers.md#loopsrespond) |
-| Plan before acting | [`agent`](standard-loops.md#loopsagent) | [`execute(msg.text)`](composable-helpers.md#loopsexecute) |
+For more event types use [`run({ text: answer, shellResult })`](standard-loops.md#run). To decide when to send, call `answer(msg)` inside your own inbox. With automatic writes off, this example saves only replies whose send returned successfully.
 
-Keep the same tool options when you switch columns. For a fixed set, pass the names from [`tool.set`](standard-tools.md#start-with-one-tool). To decide at run time, [filter `tools.list()`](composable-helpers.md#filter-tools-per-message). For timers or requests from another agent, switch to [`loops.events`](standard-loops.md#loopsevents).
+```ts
+// af-prelude-version: 2
+import { assistant, isText, remember } from "sandclave:loops/v2";
+
+const answer = assistant({ history: 12, remember: false });
+
+function loop() {
+  while (true) {
+    const msg = session.inbox();
+    if (!isText(msg)) {
+      session.skip("expected_text");
+      continue;
+    }
+    const result = answer(msg);
+    if (!result.ok) {
+      session.skip(result.reason);
+      continue;
+    }
+    session.send(result.text);
+    remember(msg, result.text);
+  }
+}
+```
+
+For full control over the model input, use [`turn`](composable-helpers.md#turn) with a message array. For a preview before taking action, [`plan`](composable-helpers.md#plan) returns a plan. The [`agent`](standard-loops.md#agent) behavior plans and executes. See [`remember`](composable-helpers.md#remember) for the memory scope.

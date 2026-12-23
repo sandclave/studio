@@ -4,7 +4,7 @@ import ts from 'typescript-browser'
 import prelude from '../../../docs/ts/af.d.ts?raw'
 import loops from '../../../docs/ts/standard_loops.d.ts?raw'
 import tools from '../../../docs/ts/standard_tools.d.ts?raw'
-import type { ScriptDiagnostic } from './offsets'
+import type { ScriptDiagnostic, SemanticCompletionItem } from './offsets'
 
 const lib = import.meta.glob<string>(
   '../../node_modules/typescript-browser/lib/lib.{es5,es2015*,es2016*,es2017*,es2018*,es2019*,es2020*,decorators*}.d.ts',
@@ -48,7 +48,7 @@ export function createTypeChecker() {
     useCaseSensitiveFileNames: () => true,
   })
 
-  return (source: string, activeFile = 'loop.ts', bundle: Files = {}, packages: Record<string, Files> = {}): ScriptDiagnostic[] => {
+  function update(source: string, activeFile = 'loop.ts', bundle: Files = {}, packages: Record<string, Files> = {}) {
     const next = new Map<string, File>()
     function put(path: string, text: string) {
       const previous = files.get(path)
@@ -70,7 +70,11 @@ export function createTypeChecker() {
       put('/node_modules/' + name + '/index.ts', entries.join('\n'))
     }
     files = next
+    return current
+  }
 
+  function check(source: string, activeFile?: string, bundle?: Files, packages?: Record<string, Files>): ScriptDiagnostic[] {
+    const current = update(source, activeFile, bundle, packages)
     const diagnostics = [...service.getSyntacticDiagnostics(current), ...service.getSemanticDiagnostics(current)]
     return diagnostics.map(d => {
       const from = d.start ?? 0
@@ -84,4 +88,22 @@ export function createTypeChecker() {
       }
     })
   }
+
+  // Contextual parameter types are known to TypeScript even when a handler
+  // uses an alias, a custom parameter name or an imported behavior.
+  function memberCompletions(source: string, pos: number, activeFile?: string, bundle?: Files, packages?: Record<string, Files>) {
+    const prefix = source.slice(0, pos).match(/\.([A-Za-z0-9_$]*)$/)?.[1]
+    if (prefix === undefined) return null
+    const current = update(source, activeFile, bundle, packages)
+    const info = service.getCompletionsAtPosition(current, pos, {})
+    if (!info?.isMemberCompletion) return null
+    const items: SemanticCompletionItem[] = []
+    for (const entry of info.entries) {
+      if (entry.kind !== ts.ScriptElementKind.memberVariableElement || !entry.name.startsWith(prefix)) continue
+      items.push({ label: entry.name, kind: 'property' })
+    }
+    return items.length ? { from: pos - prefix.length, to: pos, items } : null
+  }
+
+  return Object.assign(check, { memberCompletions })
 }

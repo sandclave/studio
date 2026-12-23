@@ -4,23 +4,23 @@
 
 ## 自己处理一条命令
 
-让 `onText` 接收消息并发出你返回的回复。遇到 `/help` 时，直接返回帮助文本，其他问题交给模型。
+先创建一个回答函数。`run` 负责收发消息，处理函数决定何时调用 `answer(msg)`。
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
+
+const answer = chat();
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text === "/help") return "Ask about the project.";
-    return loops.turn(msg.text);
+    return answer(msg);
   });
 }
 ```
 
-从外往里读这段代码。**`onText` 负责接收消息和发送回复**。中间的函数决定返回什么。**`turn` 负责处理一个问题**，需要工具时可以多次调用模型。返回结果后，`onText` 就会发出回复。如果再调用 `session.send`，用户可能收到两条回复。
-
-要让模型参考最近的对话，把 `loops.turn(msg.text)` 换成 `loops.respond(msg, { history: 12 })`，并配置记忆权限和配置文件。`respond` 读取并保存对话，仍由 `onText` 发送回复。自己编写 `session.inbox()` 循环时，需自行调用 `session.send()` 发送回复。
+要支持追问，请导入 [`assistant`](standard-loops.md#assistant)，只需将声明改成 `const answer = assistant({ history: 12 });`，授予记忆权限并配置对话存储。处理函数保持原样。成功的回答会写入历史，本地处理的 `/help` 不会。
 
 **语义辅助**默认开启。试着把 `msg.text` 写成 `msg.txt`，然后查看**问题**中的类型提示并改回原文。Studio 在本地检查当前文件。运行时的**验证**会另外检查脚本能否编译。
 
@@ -42,14 +42,14 @@ expect_ops_exact: [llm.chat]
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
 
 function loop() {
-  loops.chat();
+  run(chat());
 }
 ```
 
-`chat` 等待用户发来问题，调用模型，再把答案发回去。每收到一条非空文本，它就重复这个过程。模型会看到智能体指令和当前问题。如果需要根据上文回答追问，请用 [`loops.assistant`](standard-loops.md#loopsassistant)。
+[`chat`](standard-loops.md#chat) 创建一个函数，每次回答一条消息。模型会看到智能体指令和当前问题。每收到一条非空用户文本，`run` 就调用一次该函数。
 
 ## 只在一个分支里开放文件读取
 
@@ -57,19 +57,21 @@ function loop() {
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
 
 const reader = tool.set([
   tool.builtin("files.read", { fixed: { workspace: "app", max_bytes: 2048 } }),
 ]);
 
+const answer = chat({
+  tools: msg => msg.text.startsWith("/docs ") ? reader : [],
+  maxToolCalls: 1,
+});
+
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text === "/help") return "Use /docs to ask about a file.";
-    if (msg.text.startsWith("/docs ")) {
-      return loops.turn(msg.text, { tools: reader, maxToolCalls: 1 });
-    }
-    return loops.turn(msg.text);
+    return answer(msg);
   });
 }
 ```
@@ -100,10 +102,30 @@ expect_ops_exact: [llm.chat, tools.list, llm.chat, files.read, llm.chat]
 
 ## 继续修改这个循环
 
-| 想改变什么？ | 所有消息都这样处理 | 在 `onText` 中按需调用 |
-| --- | --- | --- |
-| 每次独立回答 | [`chat`](standard-loops.md#loopschat) | [`turn(msg.text)`](composable-helpers.md#loopsturn) |
-| 参考最近的对话 | [`assistant`](standard-loops.md#loopsassistant) | [`respond(msg)`](composable-helpers.md#loopsrespond) |
-| 先规划再执行 | [`agent`](standard-loops.md#loopsagent) | [`execute(msg.text)`](composable-helpers.md#loopsexecute) |
+要处理其他事件，可用 [`run({ text: answer, shellResult })`](standard-loops.md#run)。要自行决定何时发出回复，在自己的收件循环里调用 `answer(msg)`。下面关闭了自动记录，仅在发送调用成功返回后保存对话。
 
-切换写法时可以沿用工具选项。工具固定时，传入 [`tool.set`](standard-tools.md#start-with-one-tool) 返回的名称列表。需要动态选择时，可以[筛选 `tools.list()`](composable-helpers.md#filter-tools-per-message)。如果还要处理定时器或其他智能体的请求，改用 [`loops.events`](standard-loops.md#loopsevents)。
+```ts
+// af-prelude-version: 2
+import { assistant, isText, remember } from "sandclave:loops/v2";
+
+const answer = assistant({ history: 12, remember: false });
+
+function loop() {
+  while (true) {
+    const msg = session.inbox();
+    if (!isText(msg)) {
+      session.skip("expected_text");
+      continue;
+    }
+    const result = answer(msg);
+    if (!result.ok) {
+      session.skip(result.reason);
+      continue;
+    }
+    session.send(result.text);
+    remember(msg, result.text);
+  }
+}
+```
+
+若要自行构建模型输入，可将消息数组传给 [`turn`](composable-helpers.md#turn)。执行前预览计划可用 [`plan`](composable-helpers.md#plan)，而 [`agent`](standard-loops.md#agent) 会规划并执行。记忆范围见 [`remember`](composable-helpers.md#remember)。

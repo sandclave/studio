@@ -1108,7 +1108,7 @@ export default function Projects() {
       akey: composeTargetKey, snapshot: afterSnap, inverseFiles: applied.inverseFiles,
       prevCaps, prevSkills, prevMemory: composeDraft.form.memory, prevYaml: composeDraft.yaml, nextYaml,
     })
-    if (lastComposeIntent?.kind === 'set-behavior' && !composeDraft.form.spawn) {
+    if (lastComposeIntent?.kind === 'set-behavior' && !composeDraft.form.spawn && (composeAnalysis?.preset || composeAnalysis?.loopBodyRange)) {
       workspace.selectScenario(composeDraft.name, defaultScenarioForSource(applied.files[composeEntry]).id)
       setComposeSelection(null)
     }
@@ -1117,8 +1117,9 @@ export default function Projects() {
     }
     if (lastComposeIntent?.kind === 'customize-reply' || lastComposeIntent?.kind === 'expand-chat') {
       const edit = composePlan.edits[0]
-      pendingJumpLineRef.current = applied.files[edit.file].slice(0, edit.from).split('\n').length +
-        (lastComposeIntent.kind === 'customize-reply' ? 1 : 0)
+      const inserted = applied.files[edit.file].indexOf(edit.insert)
+      const example = lastComposeIntent.kind === 'customize-reply' ? edit.insert.lastIndexOf('// if (') : 0
+      pendingJumpLineRef.current = applied.files[edit.file].slice(0, inserted + Math.max(0, example)).split('\n').length
       if (activeTab?.kind !== 'agent-loop' || activeTab.file !== edit.file) {
         void handleSelectTab({ kind: 'agent-loop', name: composeDraft.name, spawn: composeDraft.spawn, file: edit.file })
       }

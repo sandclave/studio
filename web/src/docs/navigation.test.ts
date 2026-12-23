@@ -16,12 +16,12 @@ describe('bundled documentation navigation', () => {
       ['ShellJobOpts', 'types-reference', 'shelljobopts'],
       ['files.read', 'ops-reference', 'filesread'],
       ['files_read', 'standard-tools', 'filesread'],
-      ['loops.chat', 'standard-loops', 'loopschat'],
-      ['loops.onText', 'standard-loops', 'loopsontext'],
-      ['loops.turn', 'composable-helpers', 'loopsturn'],
-      ['loops.workflow()', 'composable-helpers', 'loopsworkflow'],
-      ['respond', 'composable-helpers', 'loopsrespond'],
-      ['loops.turn(msg.text, { tools: tools.list(), maxToolCalls: 2 })', 'composable-helpers', 'loopsturn'],
+      ['chat', 'standard-loops', 'chat'],
+      ['run(assistant())', 'standard-loops', 'run'],
+      ['turn', 'composable-helpers', 'turn'],
+      ['workflow()', 'composable-helpers', 'workflow'],
+      ['isShellResult', 'composable-helpers', 'isshellresult'],
+      ['turn(msg.text, { tools: tools.list(), maxToolCalls: 2 })', 'composable-helpers', 'turn'],
       ['tools.list()', 'ops-reference', 'toolslist'],
       ['session.state.get("lastJob");', 'ops-reference', 'sessionstateget'],
       ['Quick start', 'quick-start', ''],
@@ -63,13 +63,13 @@ describe('Agent development loop guides', () => {
   })
 
   for (const lang of ['en', 'zh-Hans'] as const) {
-    it(`links each everyday loop with its single-message helper in both directions in ${lang}`, () => {
+    it(`links each everyday behavior with a related helper in both directions in ${lang}`, () => {
       const tutorial = readDoc('loops', lang)!
       const loops = readDoc('standard-loops', lang)!
       const helpers = readDoc('composable-helpers', lang)!
-      for (const [loop, helper] of [['chat', 'turn'], ['assistant', 'respond'], ['agent', 'execute']]) {
-        const entry = `standard-loops.md#loops${loop}`
-        const step = `composable-helpers.md#loops${helper}`
+      for (const [loop, helper] of [['chat', 'turn'], ['assistant', 'remember'], ['agent', 'plan']]) {
+        const entry = `standard-loops.md#${loop}`
+        const step = `composable-helpers.md#${helper}`
         expect(tutorial).toContain(entry)
         expect(tutorial).toContain(step)
         expect(loops).toContain(step)
@@ -79,19 +79,18 @@ describe('Agent development loop guides', () => {
 
     it(`documents, demonstrates and indexes each Runtime method in ${lang}`, () => {
       useI18n.getState().setLang(lang)
-      // The Workflow preset uses onText to receive messages and workflow for a single input.
-      const inbox = new Set<string>(standardLoopsDescriptor.behaviors.map(b => b.id).filter(id => id !== 'workflow'))
+      const documented: string[] = []
       for (const slug of ['standard-loops', 'composable-helpers']) {
         const source = readDoc(slug)!
-        const sections = docHeadings(source).filter(h => h.level === 3 && h.text.startsWith('loops.'))
-        const methods = standardLoopsDescriptor.methods.filter(name => inbox.has(name) === (slug === 'standard-loops'))
-        expect(sections.map(h => h.text).sort()).toEqual(methods.map(name => 'loops.' + name).sort())
+        const sections = docHeadings(source).filter(h => h.level === 3 && /^\w+$/.test(h.text))
         const examples = Array.from(source.matchAll(/^```ts\n([\s\S]*?)^```/gm), match => match[1]).join('\n')
         for (const { text, id } of sections) {
+          documented.push(text)
           expect(examples).toContain(text + '(')
           expect(searchDocs(text, 1)).toMatchObject([{ page: { slug }, anchor: id }])
         }
       }
+      expect(documented.sort()).toEqual([...standardLoopsDescriptor.methods].sort())
     })
   }
 })

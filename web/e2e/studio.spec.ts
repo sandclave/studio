@@ -548,7 +548,7 @@ test('Standard loops 5-action compose flow, draft test with zero writes, apply, 
 
   // 1. Compose and editable TypeScript open together.
   await page.goto('/#/new-agent?template=standard-chat-v1')
-  await expect(page.locator('.cm-content').first()).toContainText('loops.chat()')
+  await expect(page.locator('.cm-content').first()).toContainText('run(chat())')
 
   // 2. Add files.read -> Review changes -> Update draft (ZERO PUTs)
   await page.getByRole('button', { name: 'Add tool', exact: true }).click()
@@ -556,7 +556,7 @@ test('Standard loops 5-action compose flow, draft test with zero writes, apply, 
   await page.getByRole('dialog').getByRole('button', { name: 'Review changes', exact: true }).click()
   await expect(page.getByRole('dialog').getByText('tool.use("files.read");')).toBeVisible()
   await page.getByRole('button', { name: 'Update draft', exact: true }).click()
-  await expect(page.locator('.cm-content').first()).toContainText('loops.chat({ tools: ["files_read"] })')
+  await expect(page.locator('.cm-content').first()).toContainText('run(chat({ tools: ["files_read"] }))')
   const tool = page.getByRole('complementary', { name: 'Compose' }).getByText('files.read', { exact: true }).locator('../..')
   await expect(tool).toContainText('Model-facing name · files_read')
   await expect(tool).toContainText('Selected for this call')
@@ -588,8 +588,8 @@ test('Standard loops 5-action compose flow, draft test with zero writes, apply, 
   await page.getByText('More code options', { exact: true }).click()
   await page.getByRole('button', { name: 'Expand chat into editable TypeScript' }).click()
   await page.getByRole('button', { name: 'Update draft', exact: true }).click()
-  await expect(page.locator('.cm-content').first()).toContainText('loops.turn(msg.text')
-  await expect(page.getByText('Model turn', { exact: true })).toBeVisible()
+  await expect(page.locator('.cm-content').first()).toContainText('dispatch(msg, answer)')
+  await expect(page.getByText('Built-in chat', { exact: true })).toBeVisible()
   await page.getByLabel(/Max tool rounds/).fill('2')
   await page.getByRole('button', { name: 'Review changes', exact: true }).click()
   await page.getByRole('button', { name: 'Update draft', exact: true }).click()
@@ -608,14 +608,14 @@ test('A new assistant can add a command, edit its source, and run the command mo
   await page.getByRole('button', { name: 'Add a command' }).click()
   await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Choose a workspace to get started.')
   await page.getByRole('dialog').getByRole('button', { name: 'Review changes' }).click()
-  await expect(page.getByRole('dialog')).toContainText('loops.onText')
+  await expect(page.getByRole('dialog')).toContainText('run(msg =>')
   await page.getByRole('button', { name: 'Update draft', exact: true }).click()
-  await expect(page.getByText('Model turn', { exact: true })).toBeVisible()
+  await expect(page.getByText('Built-in chat', { exact: true })).toBeVisible()
 
   const run = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/admin/api/studio/loop/test'))
   await page.getByRole('button', { name: 'Test draft', exact: true }).first().click()
   const payload = (await run).postDataJSON()
-  expect(payload.loop_source).toContain('loops.onText')
+  expect(payload.loop_source).toContain('run(msg =>')
   expect(payload.yaml).toContain('/help')
   expect(payload.yaml).toContain('Choose a workspace to get started.')
   expect(payload.agent).toBeUndefined()
@@ -634,7 +634,7 @@ test('A new assistant can add a command, edit its source, and run the command mo
   await expect(page.getByText('Welcome back.', { exact: true })).toBeVisible()
 
   const editor = page.locator('.cm-content').first()
-  await expect(editor).toContainText('loops.onText')
+  await expect(editor).toContainText('run(msg =>')
   await editor.press('Control+End')
   await page.keyboard.insertText('\n// This draft still needs review.')
   await expect(page.getByText('Stale', { exact: true })).toBeVisible()
@@ -642,16 +642,16 @@ test('A new assistant can add a command, edit its source, and run the command mo
   await editor.press('Control+A')
   await page.keyboard.insertText([
     '// af-prelude-version: 2',
-    'import { loops } from "sandclave:loops/v1"',
+    'import { run, turn } from "sandclave:loops/v2"',
     'const budget = 2',
     'function loop() {',
-    '  loops.onText(message => {',
-    '    if (message.text.startsWith("/read ")) return loops.turn(message.text, { maxToolRounds: budget })',
-    '    return loops.turn(message.text, { maxToolRounds: 5 }) // keep this route',
+    '  run(message => {',
+    '    if (message.text.startsWith("/read ")) return turn(message.text, { maxToolRounds: budget })',
+    '    return turn(message.text, { maxToolRounds: 5 }) // keep this route',
     '  })',
     '}',
   ].join('\n'))
-  await page.getByLabel('Configure a call').selectOption({ label: 'loops.turn() · loop.ts:6' })
+  await page.getByLabel('Configure a call').selectOption({ label: 'turn() · loop.ts:6' })
   await expect(page.getByRole('button', { name: /Max tool rounds.*Set in code/ })).toBeVisible()
   await page.getByLabel(/Max tool calls/).fill('4')
   await page.getByRole('button', { name: 'Review changes', exact: true }).click()
@@ -706,7 +706,7 @@ test('Overview leads to a mock draft with no agents, model or channel', async ({
 test('saved workspace keeps bundle edits across tabs and only writes on Apply', async ({ page }) => {
   await connectToMock(page)
   const writes: unknown[] = []
-  const entry = '// af-prelude-version: 2\nimport { loops } from "sandclave:loops/v1"\nfunction loop() { loops.chat() }'
+  const entry = '// af-prelude-version: 2\nimport { run, chat } from "sandclave:loops/v2"\nfunction loop() { run(chat()) }'
   const helper = 'export const greeting = "Hello"'
   await page.route('**/admin/api/studio/agents/helper*', async route => {
     if (route.request().method() === 'PUT') {
@@ -721,7 +721,7 @@ test('saved workspace keeps bundle edits across tabs and only writes on Apply', 
   })
   await page.goto('/#/agents/helper')
   await expect(page.getByRole('tab', { name: 'Loop', selected: true })).toBeVisible()
-  await expect(page.locator('.cm-content').first()).toContainText('loops.chat()')
+  await expect(page.locator('.cm-content').first()).toContainText('run(chat())')
   await page.getByRole('combobox', { name: 'Source file' }).click()
   await page.getByRole('option', { name: 'lib.ts', exact: true }).click()
   const editor = page.locator('.cm-content:visible')
@@ -836,7 +836,7 @@ test('a new draft can grow into a multi-file loop before its first apply', async
   await page.getByRole('button', { name: 'Test draft' }).click()
   const payload = (await request).postDataJSON()
   expect(payload.agent).toBeUndefined()
-  expect(payload.loop_files[payload.loop_entry]).toContain('loops.chat()')
+  expect(payload.loop_files[payload.loop_entry]).toContain('run(chat())')
   expect(Object.keys(payload.loop_files).sort()).toEqual(['lib/first.ts', 'lib/second.ts', 'loop.ts'])
   expect(writes).toEqual([])
 })
@@ -849,17 +849,17 @@ test('Customize replies opens the handler, recognizes a typed command and tests 
   const customize = page.getByRole('button', { name: 'Customize replies in code' })
   await customize.click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog).toContainText('loops.onText')
+  await expect(dialog).toContainText('run(msg =>')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(customize).toBeVisible()
   await customize.click()
   await dialog.getByRole('button', { name: 'Update draft' }).click()
   const editor = page.locator('.cm-content:visible')
   await expect(editor).toBeFocused()
-  await expect(editor).toContainText('return loops.turn(msg.text)')
+  await expect(editor).toContainText('return answer(msg)')
   await expect(editor).toBeInViewport({ ratio: 0.9 })
   await page.getByRole('button', { name: 'Undo compose edit' }).click()
-  await expect(editor).toContainText('loops.chat()')
+  await expect(editor).toContainText('run(chat())')
   await customize.click()
   await dialog.getByRole('button', { name: 'Update draft' }).click()
   await expect(editor).toBeFocused()
@@ -874,7 +874,7 @@ test('Customize replies opens the handler, recognizes a typed command and tests 
   expect(body.agent).toBeUndefined()
   expect(body.yaml).toContain('/ping')
   expect(body.yaml).toContain('pong')
-  expect(body.loop_source).toContain('loops.onText')
+  expect(body.loop_source).toContain('run(msg =>')
   await expect(page.getByText('Passed', { exact: true })).toBeVisible()
   await page.getByRole('combobox', { name: 'Mock scenario' }).selectOption({ label: 'Starter scenario' })
   await expect(page.getByText('Stale', { exact: true })).toBeVisible()
@@ -960,7 +960,7 @@ test('running a suggested mock pins that test when a custom loop changes shape',
   await connectToMock(page)
   await page.route('**/admin/api/studio/agents/helper', async route => {
     const detail = await (await route.fetch()).json()
-    const loop = '// af-prelude-version: 2\nimport { loops } from "sandclave:loops/v1";\nfunction loop() { loops.onText(m => loops.turn(m.text)); }'
+    const loop = '// af-prelude-version: 2\nimport { run, turn } from "sandclave:loops/v2";\nfunction loop() { run(m => turn(m.text)); }'
     await route.fulfill({ json: { ...detail, loop, scenarios: [] } })
   })
   await page.goto('/#/agents/helper')
@@ -1047,7 +1047,7 @@ test('the compact catalog separates presets from individual tools and preserves 
   await expect(page.getByRole('dialog')).toContainText('preset.readonly')
   await expect(page.getByRole('dialog')).toContainText('exclude')
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(page.locator('.cm-content')).toContainText('loops.chat()')
+  await expect(page.locator('.cm-content')).toContainText('run(chat())')
   expect(writes).toEqual([])
 })
 
@@ -1065,7 +1065,7 @@ test('recipe selection and comparison keep actions reachable on narrow screens',
   await expect(dialog.getByText('Before', { exact: true })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Insert recipe & scenario' })).toBeInViewport()
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await expect(page.locator('.cm-content')).toContainText('loops.chat()')
+  await expect(page.locator('.cm-content')).toContainText('run(chat())')
 })
 
 test('multiple tool selections use their own options and only change the draft', async ({ page }) => {
@@ -1189,7 +1189,7 @@ test('Compose keeps history when a text draft grows a custom command', async ({ 
   await page.goto('/#/new-agent?template=standard-chat-v1')
   await page.getByRole('combobox', { name: 'Behavior' }).selectOption('assistant')
   const dialog = page.getByRole('dialog')
-  await expect(dialog).toContainText('loops.assistant')
+  await expect(dialog).toContainText('assistant(')
   await expect(dialog).toContainText('conversational')
   await expect(dialog).toContainText('memory')
   await dialog.getByRole('button', { name: 'Update draft', exact: true }).click()
@@ -1199,7 +1199,7 @@ test('Compose keeps history when a text draft grows a custom command', async ({ 
   await page.getByRole('button', { name: 'Add a command' }).click()
   await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Ask me anything.')
   await dialog.getByRole('button', { name: 'Review changes' }).click()
-  await expect(dialog).toContainText('loops.respond(msg, { history: 6 })')
+  await expect(dialog).toContainText('const answer = assistant({ history: 6 })')
   await dialog.getByRole('button', { name: 'Update draft', exact: true }).click()
   await expect(page.getByLabel(/Recent turns/)).toHaveValue('6')
   await expect(page.getByText(/Use up to 6 recent turns/)).toBeVisible()
@@ -1444,9 +1444,9 @@ test('Projects reports actual TypeScript errors for the active file and clears s
     await editor.click()
     await page.keyboard.press('Control+a')
     await page.keyboard.insertText(`// af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run } from "sandclave:loops/v2";
 function loop() {
-  loops.onText(msg => "Echo " + msg.${prop});
+  run(msg => "Echo " + msg.${prop});
 }`)
   }
   await replace('txt')
@@ -1459,4 +1459,34 @@ function loop() {
   await expect(page.getByText(/Property 'txt' does not exist/)).toHaveCount(0)
   await assist.click()
   await expect(page.getByText('lint only · no issues')).toBeVisible()
+})
+
+test('Compose routes to a second callable behavior and preserves both declarations when adding an event', async ({ page }) => {
+  await connectToMock(page)
+  await page.goto('/#/new-agent?template=standard-chat-v1')
+  const compose = page.getByRole('complementary', { name: 'Compose' })
+  const dialog = page.getByRole('dialog')
+  const apply = dialog.getByRole('button', { name: 'Update draft' })
+  const editor = page.locator('.cm-content:visible')
+  await compose.getByRole('button', { name: 'Add behavior' }).click()
+  await dialog.getByRole('combobox', { name: 'Behavior' }).selectOption('reviewer')
+  await dialog.getByRole('textbox', { name: 'Command' }).fill('/review')
+  await dialog.getByRole('button', { name: 'Review changes' }).click()
+  await expect(dialog).toContainText('return handleReviewer(msg)')
+  await apply.click()
+  const target = compose.getByLabel('Configure a call')
+  await target.selectOption({ index: 1 })
+  await compose.getByLabel('Review criteria').fill('Use shorter sentences.')
+  await compose.getByRole('button', { name: 'Review changes' }).click()
+  await apply.click()
+  await target.selectOption({ index: 2 })
+  await compose.getByRole('button', { name: 'Handle shell results' }).click()
+  await expect(dialog).toContainText('session.state')
+  await apply.click()
+  await expect(editor).toContainText('const answer = chat()')
+  await expect(editor).toContainText('criteria: "Use shorter sentences."')
+  await expect(editor).toContainText('startsWith("/review ")')
+  await expect(editor).toContainText('shellResult(msg)')
+  await expect(compose.getByRole('button', { name: 'Add a command' })).toBeVisible()
+  await expect(compose.getByRole('button', { name: 'Handle shell results' })).toHaveCount(0)
 })

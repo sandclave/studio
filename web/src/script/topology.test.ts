@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { extractLoopCalls, extractLoopModules } from './topology'
 
 describe('extractLoopCalls', () => {
+  it('resolves aliased behavior factories and delegate targets', () => {
+    const calls = extractLoopCalls(`import { delegate as ask, assistant as create, run } from "sandclave:loops/v2";
+const answer = create();
+function loop() { run(msg => { ask("agent:editor", {}); return answer(msg); }); }`)
+    expect(calls.map(c => [c.op, c.target])).toEqual([['llm.chat', 'Assistant'], ['agent.request', 'editor']])
+  })
+
   it('extracts dotted and nested Prelude calls with literal targets and redacts HTTP URLs to host', () => {
     const src = `// af-prelude-version: 2
 function loop(): void {

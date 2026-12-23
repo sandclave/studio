@@ -1,6 +1,6 @@
 # Memory
 
-For a follow-up like “Make it shorter”, give the model the previous answer. Use [`assistant`](standard-loops.md#loopsassistant) to do that automatically. For a job ID or a counter that only your code reads, use [session state](session-lifecycle.md#sessionstate).
+For a follow-up like “Make it shorter”, give the model the previous answer. Use [`assistant`](standard-loops.md#assistant) to do that automatically. For a job ID or a counter that only your code reads, use [session state](session-lifecycle.md#sessionstate).
 
 ## Starter profile
 
@@ -14,10 +14,10 @@ Save this as `loops/chat.ts`. The assistant includes up to six recent turns with
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, assistant } from "sandclave:loops/v2";
 
 function loop() {
-  loops.assistant({ history: 6 });
+  run(assistant({ history: 6 }));
 }
 ```
 
@@ -30,7 +30,7 @@ agents:
     memory: conversational        # the built-in profile
 ```
 
-In the same Playground thread, send `Call this project Juniper` and then `What did I name it?`. Check that the second request includes the earlier turn. A new session starts with separate history. To save only certain answers, use [`context` and `remember`](composable-helpers.md#loopscontext).
+In the same Playground thread, send `Call this project Juniper` and then `What did I name it?`. Check that the second request includes the earlier turn. A new session starts with separate history. To save only certain answers, use [`context` and `remember`](composable-helpers.md#context).
 
 ## Choose where data lives
 

@@ -293,8 +293,10 @@ function summarizeMessage(msg: Message): string {
 
 ```ts
 // af-prelude-version: 2
-function isUserText(msg: Message): msg is UserTextMessage {
-  return msg.type === "user" && typeof msg.text === "string" && msg.text.length > 0;
+import { isText } from "sandclave:loops/v2";
+
+function readMessage(msg: Message) {
+  if (isText(msg)) return msg.text.trim();
 }
 ```
 
@@ -304,8 +306,10 @@ function isUserText(msg: Message): msg is UserTextMessage {
 
 ```ts
 // af-prelude-version: 2
-function isAgentReq(msg: Message): msg is AgentRequestMessage {
-  return msg.type === "agent" && typeof msg.provenance?.request_id === "string" && !!msg.payload;
+import { isRequest } from "sandclave:loops/v2";
+
+function readMessage(msg: Message) {
+  if (isRequest(msg)) return msg.provenance.request_id;
 }
 ```
 
@@ -315,8 +319,10 @@ function isAgentReq(msg: Message): msg is AgentRequestMessage {
 
 ```ts
 // af-prelude-version: 2
-function isShellResult(msg: Message): msg is ShellResultMessage {
-  return msg.type === "shell.result" && typeof msg.payload?.id === "string";
+import { isShellResult } from "sandclave:loops/v2";
+
+function readMessage(msg: Message) {
+  if (isShellResult(msg)) return msg.payload.state;
 }
 ```
 

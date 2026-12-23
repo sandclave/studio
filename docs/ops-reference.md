@@ -1,6 +1,6 @@
 # Operations
 
-Search by the method you call, such as `files.read`. Each entry gives the signature, required permission and an example. For a model choosing tools, use [Standard tools](standard-tools.md). For a whole exchange, see [`loops.turn`](composable-helpers.md#loopsturn).
+Search by the method you call, such as `files.read`. Each entry gives the signature, required permission and an example. For a model choosing tools, use [Standard tools](standard-tools.md). For a whole exchange, see [`turn`](composable-helpers.md#turn).
 
 | Task | Calls to start with |
 | --- | --- |

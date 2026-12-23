@@ -117,7 +117,7 @@ multi-file bundle restarts the sessions that use it.
 
 Give top-level helpers unique names. Even two unexported functions called `format` share a scope. For files using named imports or exports, the Runtime reports collisions with both locations. Rename one helper or nest it inside its caller. Studio’s **Extract helper** previews both files and refuses to overwrite an existing file. Select complete statements that use only globals, or create an empty helper and pass local arguments yourself.
 
-The runtime also ships two built-in embedded packages: `sandclave:loops/v1` (ES-imported via `import { loops } from "sandclave:loops/v1"`, see [Script loops](standard-loops.md)) and `standard_tools` (loaded by `tool.use(...)` / `tool.set(...)` / `tool.builtin(...)`, or `// af-import: standard_tools`, see [Standard tools](standard-tools.md)).
+The runtime also ships two built-in embedded packages: `sandclave:loops/v2` (ES-imported via `import { run, assistant } from "sandclave:loops/v2"`, see [Script loops](standard-loops.md)) and `standard_tools` (loaded by `tool.use(...)` / `tool.set(...)` / `tool.builtin(...)`, or `// af-import: standard_tools`, see [Standard tools](standard-tools.md)).
 
 ## 4. What still needs Go
 

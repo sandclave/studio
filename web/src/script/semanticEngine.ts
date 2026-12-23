@@ -7,7 +7,7 @@ import type {
   SemanticLocation,
   SemanticSignatureInfo,
 } from './offsets'
-import { parseImports, resolveRelativeImport } from './project'
+import { loopBindingsFromSource, parseImports, resolveRelativeImport } from './project'
 import { RuneText, type Token } from './token'
 
 // Maps known Prelude calls + option parameter position -> interface name for option-key completion & checking.
@@ -61,7 +61,8 @@ const CALL_RETURN_TYPES: Record<string, string> = {
 
 const LOOP_INTERFACES: Record<string, readonly { name: string; type: string; doc: string }[]> = {
   LoopOptions: standardLoopOptions.LoopOptions,
-  AssistantOptions: [...standardLoopOptions.LoopOptions, ...standardLoopOptions.AssistantOptions],
+  BehaviorOptions: standardLoopOptions.BehaviorOptions,
+  AssistantOptions: [...standardLoopOptions.BehaviorOptions, ...standardLoopOptions.AssistantOptions],
   TurnResult: [
     { name: 'ok', type: 'boolean', doc: 'True when the turn produced a final assistant reply.' },
     { name: 'text', type: 'string', doc: 'Final assistant reply when ok is true.' },
@@ -71,12 +72,10 @@ const LOOP_INTERFACES: Record<string, readonly { name: string; type: string; doc
   ],
 }
 
-function loopOptions(method: string) {
-  if (!['chat', 'agent', 'assistant', 'turn', 'execute', 'respond'].includes(method)) return
-  return {
-    paramIndex: ['chat', 'agent', 'assistant'].includes(method) ? 0 : 1,
-    iface: ['assistant', 'respond'].includes(method) ? 'AssistantOptions' : 'LoopOptions',
-  }
+function loopOptions(method: string | undefined) {
+  if (method === 'turn') return { paramIndex: 1, iface: 'LoopOptions' }
+  if (method === 'assistant') return { paramIndex: 0, iface: 'AssistantOptions' }
+  if (method === 'chat' || method === 'agent') return { paramIndex: 0, iface: 'BehaviorOptions' }
 }
 
 function resolveInterfaceFields(name: string) {
@@ -88,19 +87,9 @@ function cleanTypeName(raw: string): string {
   return resolveInterfaceFields(base) ? base : ''
 }
 
-function loopBindingsFromSource(source: string): Set<string> {
-  const bindings = new Set<string>()
-  for (const imp of parseImports(source)) {
-    if (imp.spec !== 'sandclave:loops/v1') continue
-    for (const b of imp.bindings) {
-      if (!b.isType && b.orig === 'loops') bindings.add(b.local)
-    }
-  }
-  return bindings
-}
-
-function inferVarTypes(tokens: Token[], source: string): Map<string, string> {
+function inferVarTypes(tokens: Token[], bindings: ReadonlyMap<string, string>): Map<string, string> {
   const types = new Map<string, string>()
+  const handlers = new Set<string>()
 
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]
@@ -143,7 +132,11 @@ function inferVarTypes(tokens: Token[], source: string): Map<string, string> {
         if (tokens[k + 1]?.lit === '(') {
           const callPath = parts.join('.')
           let ret = CALL_RETURN_TYPES[callPath]
-          if (!ret && parts.length === 2 && ['turn', 'execute', 'respond', 'plan', 'workflow', 'evaluate', 'review', 'retry'].includes(parts[1]) && loopBindingsFromSource(source).has(parts[0])) {
+          const method = bindings.get(callPath)
+          if (method && ['chat', 'assistant', 'agent', 'reviewer', 'researcher', 'supervisor'].includes(method)) {
+            handlers.add(nameTok.lit)
+          }
+          if (handlers.has(callPath) || (method && ['turn', 'plan', 'workflow', 'evaluate', 'review', 'retry'].includes(method))) {
             ret = 'TurnResult'
           }
           if (ret) types.set(nameTok.lit, ret)
@@ -212,7 +205,8 @@ export function semanticCompletions(source: string, utf16Pos: number): { from: n
   const rt = new RuneText(source)
   const cpPos = rt.fromUtf16(utf16Pos)
   const { tokens } = lex(source)
-  const varTypes = inferVarTypes(tokens, source)
+  const bindings = loopBindingsFromSource(source)
+  const varTypes = inferVarTypes(tokens, bindings)
 
   // 1. Check member chain before cursor: e.g. `res.` or `info.shell.`
   const before = source.slice(0, utf16Pos)
@@ -238,18 +232,15 @@ export function semanticCompletions(source: string, utf16Pos: number): { from: n
         }
       }
     }
+    // A callback member (msg.text, job.payload) is not an option key.
+    // Let the worker ask TypeScript for context-specific members instead.
+    return null
   }
 
-  // 2. Check option-object key completion inside known Prelude or sandclave:loops/v1 call
+  // 2. Check option-object key completion inside known Prelude or named helper call
   const call = findEnclosingCall(tokens, cpPos)
   if (call && call.inObjectLiteral) {
-    let spec = CALL_OPT_TYPES[call.path]
-    if (!spec) {
-      const [root, method] = call.path.split('.')
-      if (loopOptions(method) && loopBindingsFromSource(source).has(root)) {
-        spec = loopOptions(method)!
-      }
-    }
+    const spec = CALL_OPT_TYPES[call.path] ?? loopOptions(bindings.get(call.path))
     if (spec && call.paramIndex === spec.paramIndex) {
       const fields = resolveInterfaceFields(spec.iface)
       const keyMatch = before.match(/(?:^|[{,\s])([A-Za-z0-9_$]*)$/)
@@ -280,8 +271,8 @@ export function semanticSignatureHelp(source: string, utf16Pos: number): Semanti
   const { tokens } = lex(source)
   const call = findEnclosingCall(tokens, cpPos)
   if (!call) return null
-  const [root, method] = call.path.split('.')
-  if (Object.hasOwn(standardLoopMembers, method) && loopBindingsFromSource(source).has(root)) {
+  const method = loopBindingsFromSource(source).get(call.path)
+  if (method) {
     return { label: standardLoopMembers[method as keyof typeof standardLoopMembers].signature, activeParam: call.paramIndex }
   }
   const entry = GENERATED_API[call.path]
@@ -298,6 +289,7 @@ export function semanticDiagnostics(source: string): ScriptDiagnostic[] {
   const rt = new RuneText(source)
   const { tokens } = lex(source)
   const diags: ScriptDiagnostic[] = []
+  const bindings = loopBindingsFromSource(source)
 
   for (let i = 0; i < tokens.length; i++) {
     if (tokens[i].lit !== '(' || i === 0 || tokens[i - 1].kind !== 'name') continue
@@ -308,10 +300,7 @@ export function semanticDiagnostics(source: string): ScriptDiagnostic[] {
       k -= 2
     }
     const callPath = parts.join('.')
-    let spec = CALL_OPT_TYPES[callPath]
-    if (!spec && parts.length === 2 && loopOptions(parts[1]) && loopBindingsFromSource(source).has(parts[0])) {
-      spec = loopOptions(parts[1])!
-    }
+    const spec = CALL_OPT_TYPES[callPath] ?? loopOptions(bindings.get(callPath))
     if (!spec) continue
     const fields = resolveInterfaceFields(spec.iface)
     if (!fields || fields.length === 0) continue

@@ -22,6 +22,9 @@ export function BehaviorSettings({ call, disabled, onReview, contacts, persisten
     else if (list) settings[key] = value.split('\n').map(line => line.trim())
     else settings[key] = numeric ? Number(value) : value
     const label = t('projects.behavior.' + key)
+    if (call.options?.dynamic.includes(key)) {
+      return <p key={key} className="text-muted">{label} · {t('projects.compose.fromCode')}</p>
+    }
     const props = {
       value, disabled, 'aria-label': label,
       onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -39,7 +42,7 @@ export function BehaviorSettings({ call, disabled, onReview, contacts, persisten
     )
   })
   const approved = contacts.split(/[,\s]+/)
-  const destinations = settings.address ? [String(settings.address)] : (settings.workers as string[] | undefined) ?? []
+  const destinations = call.options?.dynamic.includes('workers') ? [] : settings.address ? [String(settings.address)] : (settings.workers as string[] | undefined) ?? []
   const missing = destinations.map(address => address.slice('agent:'.length)).filter(name => !approved.includes(name))
   const valid = validSettings(call.behavior, settings)
   const changed = Object.keys(settings).some(key => JSON.stringify(settings[key]) !== JSON.stringify(call.settings[key]))

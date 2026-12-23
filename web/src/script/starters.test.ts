@@ -13,11 +13,20 @@ describe('built-in scenarios', () => {
   it('distinguishes the CLI echo from an unasserted sample', () => {
     const echo = defaultScenarioForSource('session.send("echo: " + (msg.text || ""))')
     expect(parse(echo.yaml).expect).toEqual(['echo: hello'])
-    const custom = defaultScenarioForSource('import { loops } from "sandclave:loops/v1"; loops.onText(handle)')
+    const custom = defaultScenarioForSource('import { run } from "sandclave:loops/v2"; run(handle)')
     expect(parse(custom.yaml).expect).toBeUndefined()
   })
   it('keeps the starter after introducing a custom handler', () => {
-    expect(defaultScenarioForSource('loops.respond(msg)').id).toBe('history')
-    expect(defaultScenarioForSource('loops.execute(msg.text)').id).toBe('task')
+    const prelude = 'import { assistant as make, agent as task, run } from "sandclave:loops/v2";\n'
+    const source = prelude + `const ask = make(); const work = task();
+function loop() {
+  run(msg => {
+    if (msg.text === "/task") return work(msg);
+    return ask(msg);
+  });
+}`
+    expect(defaultScenarioForSource(source).id).toBe('history')
+    expect(defaultScenarioForSource(source.replace('return ask(msg)', 'return work(msg)')).id).toBe('task')
+    expect(defaultScenarioForSource('function loop() { my.agent(); }').id).toBe('sample')
   })
 })

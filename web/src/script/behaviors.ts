@@ -1,7 +1,7 @@
 import { typescriptLanguage } from '@codemirror/lang-javascript'
 import type { SyntaxNode } from '@lezer/common'
 import { stringify } from 'yaml'
-import { standardLoopsDescriptor } from './standardLoops.generated'
+import { standardLoopsDescriptor, standardLoopsSpecifier } from './standardLoops.generated'
 
 export const behaviors = standardLoopsDescriptor.behaviors
 export type Behavior = typeof behaviors[number]
@@ -11,6 +11,13 @@ export interface BehaviorCall {
   behavior: Behavior
   binding: string
   settings: Settings
+  // Independently patch literal properties of handwritten declarations.
+  options?: {
+    values: Record<string, { from: number; to: number }>
+    dynamic: string[]
+    insertAt: number
+    nonempty: boolean
+  }
   from: number
   to: number
 }
@@ -65,62 +72,80 @@ export function validSettings(behavior: Behavior, settings: Settings): boolean {
   })
 }
 
-export function renderCall(behavior: Behavior, settings: Settings = behavior.defaults, binding = 'loops'): string {
+// Rewrite only identifiers in the known template. Never rescan a user's literal.
+export function renderCall(behavior: Behavior, settings: Settings = behavior.defaults, names?: Map<string, string>): string {
   if (!validSettings(behavior, settings)) throw new TypeError('Invalid behavior settings')
-  return behavior.pattern.replace(/\bloops\b(?=\.)|\$[a-zA-Z]+\b/g, token =>
-    token === 'loops' ? binding : JSON.stringify(settings[token.slice(1)]))
+  return behavior.pattern.replace(/\$[a-zA-Z]+\b|\b[a-zA-Z]+(?=\()/g, token =>
+    token.startsWith('$') ? JSON.stringify(settings[token.slice(1)]) : names?.get(token) ?? token)
 }
 
 export function behaviorSource(b: Behavior, settings: Settings = b.defaults): string {
-  return '// af-prelude-version: 2\nimport { loops } from "sandclave:loops/v1";\n\nfunction loop() {\n  ' +
-    renderCall(b, settings) + ';\n}\n'
+  return '// af-prelude-version: 2\nimport { ' + b.imports.join(', ') + ' } from "' + standardLoopsSpecifier +
+    '";\n\nfunction loop() {\n  ' + renderCall(b, settings) + ';\n}\n'
 }
 
-// These inbox owners take only named options. The same defaults apply when
-// handwritten TypeScript omits an optional setting or reorders the fields.
+// Recognize literal factory options even when some are omitted or reordered.
 const requiredOptions: Partial<Record<BehaviorId, readonly string[]>> = {
-  researcher: [], reviewer: ['criteria'], supervisor: ['workers'], monitor: ['query', 'every'],
+  researcher: [], reviewer: ['criteria'], supervisor: ['workers'],
 }
 
-function matchOptions(source: string, call: SyntaxNode, binding: string): BehaviorCall | undefined {
+export function matchFactory(source: string, call: SyntaxNode, method: string, partial = false): BehaviorCall | undefined {
   const args = call.getChild('ArgList')
   if (!args) return
-  const callee = source.slice(call.from, args.from).trim()
-  const behavior = behaviors.find(b => requiredOptions[b.id] && callee === binding + '.' + b.id)
+  const binding = source.slice(call.from, args.from).trim()
+  const behavior = behaviors.find(b => requiredOptions[b.id] && method === b.id)
   if (!behavior) return
   const settings: Settings = { ...behavior.defaults }
   const seen = new Set<string>()
   const object = args.firstChild?.nextSibling
+  const options: NonNullable<BehaviorCall['options']> = { values: {}, dynamic: [], insertAt: 0, nonempty: false }
   if (object?.name === 'ObjectExpression') {
+    options.insertAt = object.from + 1
     const rest = object.nextSibling
     if ((rest?.name === ',' ? rest.nextSibling : rest)?.name !== ')') return
     for (let prop = object.firstChild?.nextSibling; prop && prop.name !== '}'; prop = prop.nextSibling) {
-      if (prop.name === ',') continue
+      if (prop.name === ',' || (partial && ['LineComment', 'BlockComment'].includes(prop.name))) continue
       const key = prop.firstChild
       const colon = key?.nextSibling
       const value = colon?.nextSibling
-      if (prop.name !== 'Property' || key?.name !== 'PropertyDefinition' || colon?.name !== ':' ||
-          !value || value.nextSibling) return
+      if (prop.name !== 'Property' || key?.name !== 'PropertyDefinition') return
       const name = source.slice(key.from, key.to)
       if (seen.has(name) || !Object.hasOwn(settings, name)) return
       seen.add(name)
-      try { settings[name] = JSON.parse(source.slice(value.from, value.to)) }
-      catch { return }
+      options.nonempty = true
+      if (colon?.name !== ':' || !value || value.nextSibling) {
+        if (!partial) return
+        options.dynamic.push(name)
+        continue
+      }
+      try {
+        settings[name] = JSON.parse(source.slice(value.from, value.to))
+        options.values[name] = { from: value.from, to: value.to }
+      } catch {
+        if (!partial) return
+        options.dynamic.push(name)
+      }
     }
   } else if (object?.name !== ')') return
   if (requiredOptions[behavior.id]!.some(key => !seen.has(key)) || !validSettings(behavior, settings)) return
-  return { behavior, binding, settings, from: call.from, to: call.to }
+  return { behavior, binding, settings, from: call.from, to: call.to,
+    options: partial && options.insertAt ? options : undefined }
 }
 
 // Match the whole starter expression structurally. Only literal settings may
 // differ. A comment, extra statement or computed value keeps the call manual.
-const patterns = behaviors.filter(b => !requiredOptions[b.id] && Object.keys(b.defaults).length).map(behavior => ({
+const patterns = behaviors.filter(b => Object.keys(b.defaults).length).map(behavior => ({
   behavior, node: typescriptLanguage.parser.parse(behavior.pattern).topNode.firstChild!.firstChild!,
 }))
 
-export function matchBehavior(source: string, call: SyntaxNode, binding: string): BehaviorCall | undefined {
-  const options = matchOptions(source, call, binding)
-  if (options) return options
+export function matchBehavior(source: string, call: SyntaxNode, bindings: Map<string, string>): BehaviorCall | undefined {
+  const binding = source.slice(call.from, call.firstChild!.to)
+  const inner = call.getChild('ArgList')?.firstChild?.nextSibling
+  if (inner?.name === 'CallExpression' && inner.nextSibling?.name === ')' && inner.firstChild) {
+    const method = bindings.get(source.slice(inner.from, inner.firstChild.to))
+    const options = method && matchFactory(source, inner, method)
+    if (options) return { ...options, binding, from: call.from, to: call.to }
+  }
   for (const { behavior, node } of patterns) {
     const settings: Settings = {}
     function matches(expected: SyntaxNode, actual: SyntaxNode): boolean {
@@ -132,7 +157,8 @@ export function matchBehavior(source: string, call: SyntaxNode, binding: string)
       }
       if (expected.name !== actual.name) return false
       if (!expected.firstChild) {
-        return source.slice(actual.from, actual.to) === (token === 'loops' ? binding : token)
+        const name = source.slice(actual.from, actual.to)
+        return (behavior.imports as readonly string[]).includes(token) ? bindings.get(name) === token : name === token
       }
       let right = actual.firstChild
       for (let left: SyntaxNode | null = expected.firstChild; left; left = left.nextSibling) {

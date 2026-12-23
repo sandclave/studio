@@ -19,6 +19,21 @@ const hasCode = (diags: Diagnostic[], code: string) => diags.some((d) => d.code 
 const analyze = (src: string, ctx: AnalysisContext) => analyzeSource(src, ctx).diagnostics
 
 describe('analyzer', () => {
+  it('uses the named export behind each alias for capability checks and editor help', () => {
+    const src = `// af-prelude-version: 2
+import { assistant as make, run, agent as task, type Behavior } from "sandclave:loops/v2";
+const answer = make();
+function loop() { agent.info(); run(answer); }`
+    const result = analyzeSource(src, { preludeVersion: 2, capabilities: ['llm.chat'] })
+    expect(codes(result.diagnostics)).toEqual(['capability.missing'])
+    expect(result.diagnostics[0]?.message).toContain('memory')
+    expect(hoverAtPosition(result.model, 2, 16)?.markdown).toContain('AssistantOptions')
+    const named = complete(result.model, 1, 11).find(c => c.label === 'assistant')
+    expect(named?.insert).toBe('assistant')
+    expect(codes(analyze(src.replace('assistant as make', 'loops as make'), { preludeVersion: 2 }))).toContain('import.unknownExport')
+    expect(codes(analyze(src.replace('loops/v2', 'loops/v1'), { preludeVersion: 2 }))).toContain('import.unsupported')
+  })
+
   it('accepts a clean TypeScript/JS loop', () => {
     expect(analyze(goodLoop, { preludeVersion: 2 })).toEqual([])
   })

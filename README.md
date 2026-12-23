@@ -12,9 +12,9 @@ Studio is the web and desktop IDE for [Sandclave](https://github.com/sandclave/s
 
 ## Quick start
 
-Use Studio and Runtime **v0.1.0-rc.1 or newer**, or build both from source. The [alpha.1 quick start](https://github.com/sandclave/studio/blob/v0.1.0-alpha.1/docs/quick-start.md) uses `echo`. If you already have an alpha workspace, create a new one to try `assistant` without changing your existing agents.
+Build Studio and Runtime from current sources to use `sandclave:loops/v2`. The published RC.1 binaries predate this API. If your agent imports the previous loop package, [port its entry file](docs/loops-reference.md#port-an-existing-loop) before upgrading. For those binaries, see the [RC.1 guide](https://github.com/sandclave/studio/blob/v0.1.0-rc.1/README.md#quick-start).
 
-**Desktop** — Open [Studio Desktop](https://github.com/sandclave/studio/releases) and choose **Start locally**. Studio starts the bundled runtime and connects to it. Each [local workspace](docs/getting-started.md#local-workspaces) has its own files and SQLite database.
+**Desktop** — Open the [Studio Desktop build](#development) and choose **Start locally**. Studio starts the bundled runtime and connects to it. Each [local workspace](docs/getting-started.md#local-workspaces) has its own files and SQLite database.
 
 **Browser** — [Start a Sandclave server](https://github.com/sandclave/sandclave#quick-start), then run the web app with Node.js 22.12+ and npm.
 
@@ -40,7 +40,7 @@ For live chat, [connect a model](docs/build-an-assistant.md) and select it in th
 
 ## Inside Studio
 
-- **[Agent Builder](docs/built-in-loops.md)** — Start with a researcher, monitor or supervisor. Add commands and [tools](docs/standard-tools.md) in **Compose** or edit the same draft in TypeScript with inline diagnostics.
+- **[Agent Builder](docs/built-in-loops.md)** — Combine [callable behaviors](docs/standard-loops.md) in a single TypeScript loop. Add commands and [tools](docs/standard-tools.md) in **Compose** or edit the same draft in code.
 - **[Playground](docs/testing.md#read-a-trace)** — Follow a live message through **Trace** or step through recorded events to find a failed call.
 - **[Replay & Eval](docs/testing.md)** — Choose **From thread**, review the captured messages and fill in missing mocks. Run the YAML scenario and use **Compare** to check replies and tool calls side by side.
 - **[Configuration](docs/configuration.md)** and **Administration** — Manage channels, models, users, [memory](docs/memory.md), storage and limits.

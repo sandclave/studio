@@ -2,17 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { extractLoopFlow } from './loopFlow'
 
 describe('extractLoopFlow', () => {
-  it('shows a local command bypassing the model and both replies returning to onText', () => {
-    const src = `import { loops as L } from "sandclave:loops/v1";
+  it('shows a local command bypassing the model and both replies returning to run', () => {
+    const src = `import { run as receive, turn } from "sandclave:loops/v2";
 function loop() {
-  L.onText(msg => {
+  receive(msg => {
     if (msg.text === "/help") return "Welcome";
-    return L.turn(msg.text);
+    return turn(msg.text);
   });
 }`
     const { nodes, edges } = extractLoopFlow({ 'loop.ts': src }, 'loop.ts')
     const [inbox, branch, model, reply] = nodes
-    expect(inbox.label).toBe('loops.onText()')
+    expect(inbox.label).toBe('run()')
     expect(branch.label).toContain('/help')
     expect(model.op).toBe('llm.chat')
     expect(reply.op).toBe('session.send')
@@ -22,6 +22,57 @@ function loop() {
       expect.objectContaining({ from: model.id, to: reply.id }),
       expect.objectContaining({ from: reply.id, to: inbox.id, kind: 'loop' }),
     ]))
+  })
+
+  it.each(['run(assistant())', 'run(answer)', 'run({text: answer})', 'run(msg => answer(msg))'])('follows the behavior call in %s', body => {
+    const src = `import { run, assistant } from "sandclave:loops/v2";
+const answer = assistant({ history: 6 });
+function loop() { ${body} }`
+    const { nodes } = extractLoopFlow({ 'loop.ts': src }, 'loop.ts')
+    expect(nodes.map(node => node.op)).toEqual(['session.inbox', 'llm.chat', 'session.send'])
+  })
+
+  it('preserves explicit skip and shell branches and recognizes an aliased factory', () => {
+    const src = `import { run, skip, researcher as create } from "sandclave:loops/v2";
+const research = create();
+function loop() {
+  run({
+    shellResult(msg) { session.state.set("job", msg.payload); },
+    text(msg) {
+      if (msg.text === "/quiet") return skip();
+      return research(msg);
+    }
+  });
+}`
+    const { nodes, edges } = extractLoopFlow({ 'loop.ts': src }, 'loop.ts')
+    const inbox = nodes[0]
+    for (const op of ['session.skip', 'session.state.set', 'session.send']) {
+      const node = nodes.find(n => n.op === op)
+      expect(node).toBeDefined()
+      expect(edges.filter(e => e.from === node!.id).map(e => e.to)).toEqual([inbox.id])
+    }
+    expect(nodes.find(n => n.op === 'llm.chat')?.target).toBe('researcher')
+  })
+
+  it('separates reusable timer registration from tick handling', () => {
+    const src = `import { run, schedule, turn, chat } from "sandclave:loops/v2";
+const answer = chat();
+function loop() {
+  const reports = schedule("reports", 60, () => { turn("report"); });
+  run({text: answer, timer: [reports, schedule("save", 90, () => { session.state.set("done", true) })]});
+}`
+    const { nodes } = extractLoopFlow({ 'loop.ts': src }, 'loop.ts')
+    expect(nodes.map(node => node.op)).toEqual([
+      'schedule', 'schedule', 'session.inbox', 'llm.chat', 'session.send', 'llm.chat', 'session.state.set',
+    ])
+  })
+
+  it('keeps inline inbox calls and event maps in manual dispatch', () => {
+    const src = `import { dispatch, assistant } from "sandclave:loops/v2";
+const handlers = { text: assistant() };
+function loop() { while (true) { dispatch(session.inbox(), handlers) } }`
+    const { nodes } = extractLoopFlow({ 'loop.ts': src }, 'loop.ts')
+    expect(nodes.map(node => node.op)).toEqual(['session.inbox', 'dispatch', 'llm.chat', 'session.send'])
   })
 
   it('extracts decision branches, switch cases, inner tool loop, try/catch, and continue back-edges', () => {

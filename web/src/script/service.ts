@@ -1,5 +1,5 @@
 import { loopCapabilities } from './loopMethods'
-import { standardLoopMembers } from './standardLoops.generated'
+import { standardLoopMembers, standardLoopsSpecifier } from './standardLoops.generated'
 import { hasMessage, t as i18n } from '@/i18n'
 import type { Local, Model } from './analysis'
 import { relativeImportCandidates } from './project'
@@ -86,17 +86,12 @@ export function completionScope(m: Model, line: number, col: number): Completion
 
 const STANDARD_LOOPS_ENTRIES: Record<string, ApiEntry> = Object.fromEntries(
   Object.entries(standardLoopMembers).map(([method, entry]) => [
-    method, { ...entry, path: 'loops.' + method, kind: 'function' as const, capability: loopCapabilities(method)[0], insert: method + '($1)' },
+    method, {
+      ...entry, path: standardLoopsSpecifier + '.' + method, signature: method + ': ' + entry.signature,
+      kind: 'function' as const, capability: loopCapabilities(method)[0], insert: method + '($1)',
+    },
   ]),
 )
-
-function loopsBindingNames(m: Model): Set<string> {
-  const names = new Set<string>()
-  for (const sym of m.importedSymbols ?? []) {
-    if (sym.fromFile === 'package:sandclave:loops/v1') names.add(sym.name)
-  }
-  return names
-}
 
 /**
  * Returns suggestions at a line/column. The prefix is taken from the text
@@ -123,14 +118,14 @@ export function complete(m: Model | null | undefined, line: number, col: number)
       }
       if (!typed.startsWith('.')) {
         const pkgNames = new Set<string>(Object.keys(m.packageFiles ?? {}))
-        if (!pkgNames.has('sandclave:loops/v1')) pkgNames.add('sandclave:loops/v1')
+        pkgNames.add(standardLoopsSpecifier)
         return [...pkgNames]
           .sort()
           .filter((pkg) => pkg.startsWith(typed))
           .map((pkg) => ({
             label: pkg,
             kind: 'module' as const,
-            detail: pkg === 'sandclave:loops/v1' ? 'sandclave:loops/v1' : 'package',
+            detail: pkg === standardLoopsSpecifier ? standardLoopsSpecifier : 'package',
             documentation: '',
             insert: pkg,
           }))
@@ -155,23 +150,19 @@ export function complete(m: Model | null | undefined, line: number, col: number)
   const byLabel = (a: CompletionItem, b: CompletionItem) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0)
 
   if (path !== '') {
-    const loopsBindings = loopsBindingNames(m)
-    if (loopsBindings.has(path)) {
-      for (const e of Object.values(STANDARD_LOOPS_ENTRIES)) {
-        const item = completionFromEntry(e)
-        if (e.path === 'loops.onText') {
-          const param = path === 'message' ? 'msg' : 'message'
-          item.insert = `onText(${param} => {\n  $1\n  return ${path}.turn(${param}.text);\n})`
-        }
-        if (e.path === 'loops.worker') item.insert = 'worker(request => ({ text: String(request.payload.text ?? "") }))'
-        if (e.path === 'loops.events') item.insert = 'events({\n  text: msg => msg.text,\n  $1\n})'
-        if (e.path === 'loops.schedule') item.insert = 'schedule(3600, tick => {\n  $1\n})'
-        if (e.path === 'loops.router') item.insert = 'router({\n  routes: { "/help": () => "Hello!" },\n  fallback: msg => msg.text,\n})'
-        add(item)
-      }
-      return items.sort(byLabel)
-    }
+    if (m.importedSymbols?.some(s => s.loopMethod && s.name === path)) return []
     for (const e of children(path)) add(completionFromEntry(e))
+    return items.sort(byLabel)
+  }
+
+  // While editing named imports insert only the name, never call syntax.
+  const beforeCursor = m.text.slice(0, scope.start)
+  const afterCursor = m.text.slice(scope.end, m.text.chars.length)
+  if (/\bimport\s*\{[^{}]*$/.test(beforeCursor) &&
+      afterCursor.match(/^[^{}]*\}\s*from\s*['"]([^'"]+)['"]/)?.[1] === standardLoopsSpecifier) {
+    for (const entry of Object.values(STANDARD_LOOPS_ENTRIES)) {
+      add({ ...completionFromEntry(entry), insert: leafName(entry.path) })
+    }
     return items.sort(byLabel)
   }
 
@@ -187,6 +178,15 @@ export function complete(m: Model | null | undefined, line: number, col: number)
     })
   }
   for (const sym of [...(m.importedSymbols ?? []), ...(m.siblingSymbols ?? [])]) {
+    if (sym.loopMethod) {
+      const item = completionFromEntry(STANDARD_LOOPS_ENTRIES[sym.loopMethod])
+      item.label = sym.name
+      item.insert = sym.loopMethod === 'run'
+        ? `${sym.name}(msg => {\n  $1\n  return msg.text;\n})`
+        : `${sym.name}($1)`
+      add(item)
+      continue
+    }
     add({
       label: sym.name,
       kind: sym.kind === 'function' ? 'function' : 'variable',
@@ -314,18 +314,16 @@ export function hoverAtPosition(m: Model | null | undefined, line: number, col: 
       markdown: `**${local.name}**\n\n${i18n('script.hover.declaredAt', { kind: i18n(localKindKey[local.kind] ?? 'script.hover.localVariable'), line: local.decl.line + 1 })}`,
     }
   }
+  const loopMethod = m.importedSymbols?.find(s => s.name === root)?.loopMethod
+  if (loopMethod) {
+    const entry = STANDARD_LOOPS_ENTRIES[loopMethod]
+    return { ...range, markdown: entryMarkdown(entry), entry }
+  }
   const entry = lookup(path)
   if (entry) return { ...range, markdown: entryMarkdown(entry), entry }
   const rootEntry = lookup(root)
   if (rootEntry) return { ...range, markdown: `**${parts.join('.')}**\n\n${entrySummary(rootEntry)}` }
   if (m.globals.has(root)) {
-    const loopsBindings = loopsBindingNames(m)
-    if (parts.length === 2 && loopsBindings.has(root)) {
-      const loopEntry = STANDARD_LOOPS_ENTRIES[parts[1]]
-      if (loopEntry) {
-        return { ...range, markdown: entryMarkdown(loopEntry), entry: loopEntry }
-      }
-    }
     const imported =
       m.importedSymbols?.find((s) => s.name === root) ??
       m.siblingSymbols?.find((s) => s.name === root)

@@ -4,7 +4,7 @@
 
 ## 启动运行时
 
-请使用 v0.1.0-rc.1 或更高版本的 Studio 和运行时，也可以从源码构建。在 alpha.1 工作区中，向 `echo` 发送 `hello` 即可检查连接。要试用 `assistant`，请使用新版运行时新建工作区。
+请使用均包含 `sandclave:loops/v2` 的配套 Studio 和运行时。如果已有旧工作区，请[迁移循环](loops-reference.md#port-an-existing-loop)，也可以在新工作区试用。
 
 **桌面版** · 在**本地工作区**中选择**在本机启动**。Studio 会启动内置的运行时并自动连接。接下来就可以[发送消息](#send-a-message)。如需单独运行服务器或使用浏览器客户端，请继续阅读下文。
 
@@ -31,22 +31,24 @@
 
 试试“请记住我喜欢简短的回复”，然后在新对话中问“我喜欢什么样的回复？”在追踪中查看 `memory_write` 和 `memory_recall` 调用。
 
-`loops.respond` 在令牌预算内自动带上当前会话最近的 12 轮对话，成功后保存本轮。模型可以按键保存长期事实，在同一记忆范围内按关键词检索。两层记忆都使用 SQLite，无需向量数据库或嵌入模型。在[配置 → 记忆](memory.md#starter-profile)中可以查看和编辑 `default` 配置。
+`answer(msg)` 在令牌预算内自动带上当前会话最近的 12 轮对话，成功后保存本轮。模型可以按键保存长期事实，在同一记忆范围内按关键词检索。两层记忆都使用 SQLite，无需向量数据库或嵌入模型。在[配置 → 记忆](memory.md#starter-profile)中可以查看和编辑 `default` 配置。
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, assistant } from "sandclave:loops/v2";
 
 const toolsForAssistant = tool.set([
   "preset.coding", "files.meta", "http.get", "memory.write",
   tool.builtin("memory.recall", { fixed: { store: "facts", k: 6 } }),
 ]);
 
+const answer = assistant({ history: 12, tools: toolsForAssistant, maxToolRounds: 6, maxToolCalls: 12 });
+
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text.trim() === "/help") return "I can remember preferences, edit files, run commands and fetch web pages.";
     if (!agent.info().model) return "Choose a chat model for this agent to get started. Send /help to see what I can do.";
-    return loops.respond(msg, { history: 12, tools: toolsForAssistant, maxToolRounds: 6, maxToolCalls: 12 });
+    return answer(msg);
   });
 }
 ```

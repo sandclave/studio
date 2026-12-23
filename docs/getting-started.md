@@ -12,11 +12,11 @@ Switching connections leaves local servers running. Closing Studio stops them by
 
 ### Run a shell command locally
 
-The starter `assistant` already has the `studio` shell profile and `shell.exec`. After selecting a tool-capable model, ask it to run `uname -s` in Playground. For a custom loop, try the following inside the message handler.
+The starter `assistant` already has the `studio` shell profile and `shell.exec`. After selecting a tool-capable model, ask it to run `uname -s` in Playground. For a custom loop, try the following inside a `run` text handler.
 
 ```ts
 const check = shell.run("uname -s && wget -qO- https://example.com | head -c 120", { timeout: 15 });
-session.send(check.stdout || check.stderr);
+return check.stdout || check.stderr || "No output.";
 ```
 
 Expect `Linux` and the start of the page. The command uses the `workspace` project. Each job gets a fresh Alpine sandbox. Keep user input out of shell commands. See [Shell jobs and files](shell-jobs.md) for file changes and timeouts.

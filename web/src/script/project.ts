@@ -1,8 +1,10 @@
+import { standardLoopMembers, standardLoopsSpecifier } from './standardLoops.generated'
 import { t as i18n } from '@/i18n'
 import { lex } from './lexer'
 import { RuneText, SeverityError, type Diagnostic, type Token } from './token'
 
 export interface ImportedSymbol {
+  loopMethod?: string
   name: string
   kind: 'function' | 'variable' | 'class' | 'type'
   detail: string
@@ -248,6 +250,21 @@ export function parseImports(source: string): ParsedImport[] {
   }
 
   return out
+}
+
+/** Local identifiers for the embedded helpers. Never expose type-only imports. */
+export function loopBindingsFromSource(source: string): Map<string, string> {
+  const bindings = new Map<string, string>()
+  if (!source.includes(standardLoopsSpecifier)) return bindings
+  for (const imp of parseImports(source)) {
+    if (imp.spec !== standardLoopsSpecifier || imp.isTypeOnly) continue
+    for (const binding of imp.bindings) {
+      if (binding.kind === 'named' && !binding.isType && Object.hasOwn(standardLoopMembers, binding.orig)) {
+        bindings.set(binding.local, binding.orig)
+      }
+    }
+  }
+  return bindings
 }
 
 export function parseImportLines(source: string): ParsedImport[] {
@@ -603,7 +620,7 @@ export function analyzeBundleImports(
     if (pkgStack.includes(pkgName)) return true
     if (visitedPkgs.has(pkgName)) return false
     const pkgMap = packageFiles?.[pkgName]
-    if (pkgName === 'sandclave:loops/v1') {
+    if (pkgName === standardLoopsSpecifier) {
       if (pkgMap) {
         diagnostics.push({
           line: 0,
@@ -617,10 +634,9 @@ export function analyzeBundleImports(
         return false
       }
       visitedPkgs.add(pkgName)
-      pushImported({ name: 'loops', kind: 'variable', detail: 'sandclave:loops/v1 standard loops', fromFile: 'package:sandclave:loops/v1' })
       return false
     }
-    if (pkgName.startsWith('sandclave:loops/') && !pkgMap) {
+    if (pkgName.startsWith('sandclave:loops/')) {
       diagnostics.push({
         line: 0,
         col: 0,
@@ -628,7 +644,7 @@ export function analyzeBundleImports(
         endCol: 1,
         severity: SeverityError,
         code: 'import.unsupported',
-        message: `Unsupported standard loops package "${pkgName}" (supported: sandclave:loops/v1)`,
+        message: `Unsupported standard loops package "${pkgName}" (supported: ${standardLoopsSpecifier})`,
       })
       return false
     }
@@ -728,7 +744,7 @@ export function analyzeBundleImports(
       visitPackage(imp.spec, [])
     }
 
-    if (imp.spec === 'sandclave:loops/v1') {
+    if (imp.spec === standardLoopsSpecifier) {
       const hasUnsupportedBinding = imp.bindings.length === 0 || imp.bindings.some((b) => b.kind !== 'named')
       if (hasUnsupportedBinding) {
         diagnostics.push({
@@ -738,13 +754,13 @@ export function analyzeBundleImports(
           endCol: imp.endCol,
           severity: SeverityError,
           code: 'import.syntax',
-          message: 'Use named import: import { loops } from "sandclave:loops/v1"',
+          message: `Use named import: import { run, assistant } from "${standardLoopsSpecifier}"`,
         })
         continue
       }
       for (const b of imp.bindings) {
         if (b.isType) continue
-        if (b.orig !== 'loops') {
+        if (!Object.hasOwn(standardLoopMembers, b.orig)) {
           diagnostics.push({
             line: imp.line,
             col: imp.col,
@@ -752,15 +768,16 @@ export function analyzeBundleImports(
             endCol: imp.endCol,
             severity: SeverityError,
             code: 'import.unknownExport',
-            message: `"sandclave:loops/v1" does not export "${b.orig}"`,
+            message: `"${standardLoopsSpecifier}" does not export "${b.orig}"`,
           })
           continue
         }
         pushImported({
           name: b.local,
-          kind: 'variable',
-          detail: 'sandclave:loops/v1 standard loops',
-          fromFile: 'package:sandclave:loops/v1',
+          kind: 'function',
+          loopMethod: b.orig,
+          detail: standardLoopMembers[b.orig as keyof typeof standardLoopMembers].signature,
+          fromFile: `package:${standardLoopsSpecifier}`,
         })
       }
       continue

@@ -1851,7 +1851,8 @@ class Analyzer {
         continue
       }
 
-      if (isGlobalName(rootName)) {
+      const loopMethod = this.model.importedSymbols?.find(s => s.name === rootName)?.loopMethod
+      if (!loopMethod && isGlobalName(rootName)) {
         this.checkPreludeChain(parts, funcDepth, isCall)
         if (isCall && parts.length === 2 && rootName === 'tool' && parts[1].lit === 'set') {
           toolSites ??= registrations(this.model.source)
@@ -1901,15 +1902,11 @@ class Analyzer {
         continue
       }
 
-      if (
-        isCall &&
-        parts.length === 2 &&
-        this.model.importedSymbols?.some((s) => s.name === rootName && s.fromFile === 'package:sandclave:loops/v1')
-      ) {
-        for (const cap of loopCapabilities(parts[1].lit)) {
+      if (isCall && parts.length === 1 && loopMethod) {
+        for (const cap of loopCapabilities(loopMethod)) {
           if (this.missingCapability(cap)) {
-            this.diag(parts[1], SeverityWarning, 'capability.missing',
-              i18n('script.diag.capabilityMissing', { path: rootName + '.' + parts[1].lit, capability: quote(cap) }), cap)
+            this.diag(t, SeverityWarning, 'capability.missing',
+              i18n('script.diag.capabilityMissing', { path: rootName, capability: quote(cap) }), cap)
           }
         }
         // Check if options object includes non-empty tools array: tools: ["..."]
@@ -1928,7 +1925,7 @@ class Analyzer {
           ) {
             if (this.missingCapability('tools')) {
               this.diag(tk, SeverityWarning, 'capability.missing',
-                i18n('script.diag.capabilityMissing', { path: `${rootName}.${parts[1].lit}`, capability: quote('tools') }), 'tools')
+                i18n('script.diag.capabilityMissing', { path: rootName, capability: quote('tools') }), 'tools')
             }
             break
           }

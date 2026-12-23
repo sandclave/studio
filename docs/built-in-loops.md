@@ -25,14 +25,9 @@ You now have two paths. An exact `/help` gets your fixed reply without asking th
 
 ## Write your first custom reply
 
-Already added `/help`? Look in **Loop**. You already have a `loops.onText` handler. Insert `if (msg.text === "/ping") return "pong";` just before `return loops.turn(...)` and skip to step 3.
+Open **Loop** and find the `run` call. For an extra command, add `if (msg.text === "/ping") return "pong";` alongside the existing `/help` branch, before the model call. Run a mock for `/ping` and expect `pong`. Run the starter scenario as well to check ordinary messages.
 
-1. On an unchanged Text assistant, choose **Customize replies in code**. Review the diff and choose **Update draft**. Studio opens the reply handler and keeps the existing tools and limits.
-2. Remove the leading `//` from the highlighted `/ping` example. You can test the change immediately.
-3. Click **Test** beside `/ping` and check for `pong`. Then choose **Starter scenario → Test draft** to check that ordinary messages still reach the model.
-4. Try **Edit reply** on a fixed command. You can keep editing consecutive fixed replies at the start of the handler after adding custom logic below them. Add further branches in the source once the handler mixes both.
-
-`loops.onText` receives messages and sends the reply you return. If you also want to control the inbox and delivery, start from built-in chat and choose **More code options → Expand chat into editable TypeScript**.
+`run` receives the message and sends the returned answer. [Use a manual inbox](loops.md#adapt-the-same-loop) to take over delivery while keeping the same behavior.
 
 ## Choose a behavior
 
@@ -54,7 +49,7 @@ Open **Projects → New agent** and search for a task or capability such as `net
 | Text handler | Reply prefix | A direct text reply without a model |
 | Event handler | Fallback reply | A shell result changes the next status reply |
 
-**File reader assistant** is Text assistant with a read-only file tool. **Workflow** uses `loops.onText` to receive text and `loops.workflow` to run the steps. The [Loop API](loops-reference.md#standard-loops-sandclaveloopsv1) describes each function.
+**File reader assistant** is Text assistant with a read-only file tool. **Workflow** uses `run` to receive text and `workflow` to run the steps. The [Loop API](loops-reference.md#standard-loops-sandclaveloopsv2) describes each function.
 
 ### Try a change
 
@@ -66,21 +61,29 @@ Studio updates generated mock expectations as you edit a recognized preset. Hand
 
 ### Keep history when adding code
 
-Select **Assistant with history** and click **Add a command**. Enter `/help` and a reply, review the change, then update the draft. Studio keeps the history option and moves the everyday reply into `respond`. Your command bypasses both the model and memory.
+Select **Assistant with history** and click **Add a command**. Enter `/help` and a reply, review the change, then update the draft. Studio keeps the history option and uses the same callable assistant for ordinary messages. Your command bypasses both the model and memory.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, assistant } from "sandclave:loops/v2";
+
+const answer = assistant({ history: 6 });
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text === "/help") return "Ask about this project.";
-    return loops.respond(msg, { history: 6 });
+    return answer(msg);
   });
 }
 ```
 
-For a task agent the fallback is `loops.execute(msg.text)`. To control the inbox and delivery yourself, choose **More code options → Expand loop into TypeScript** on a simple draft. If your options come from a variable, edit them in code. Studio leaves custom expressions intact.
+### Add a second behavior
+
+In a Text assistant draft, choose **Compose → Add behavior**. Leave Researcher and `/research` selected and review the diff. The new branch handles messages beginning with `/research` followed by a space. Ordinary questions keep the original handler. Check `net.search` and model permissions before going live.
+
+Use **Configure a call** to switch targets. Compose can edit recognized declarations independently, even inside custom code. For an option supplied by a variable or function, edit the expression in TypeScript. **Handle shell results** adds a `shellResult` handler that writes the job state to `lastJob` in `session.state`.
+
+Use **Events → Add event handler** for requests, boot, timers, cron or fallback events. Review the handler and any required permissions before updating the draft.
 
 ### Start from a recipe
 
@@ -96,14 +99,14 @@ Start a **File reader assistant** draft. Its starter already registers `files.re
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
 
 const reader = tool.set([
   tool.builtin("files.read", { fixed: { workspace: "app", max_bytes: 2048 } }),
 ]);
 
 function loop() {
-  loops.chat({ tools: reader, maxToolCalls: 1 });
+  run(chat({ tools: reader, maxToolCalls: 1 }));
 }
 ```
 
@@ -150,14 +153,6 @@ See [which loops accept tools](standard-loops.md#choose-tools-for-a-loop) and [h
 
 ## What changed in the code?
 
-The preset and the code edit the same file. Adding a command turns the preset into a handler with a fallback. Keep the options on that fallback to preserve the original behavior.
+A behavior such as `const answer = assistant({ history: 12 });` works with `run(answer)` and with a command branch that ends in `return answer(msg)`. The same function also works in a [manual inbox](loops.md#adapt-the-same-loop). Keep the declaration when you change the surrounding logic.
 
-| Preset | Before adding a command | Default branch inside `onText` |
-| --- | --- | --- |
-| Text assistant | [`chat`](standard-loops.md#loopschat) | [`turn`](composable-helpers.md#loopsturn) |
-| Assistant with history | [`assistant`](standard-loops.md#loopsassistant) | [`respond`](composable-helpers.md#loopsrespond) |
-| Task agent | [`agent`](standard-loops.md#loopsagent) | [`execute`](composable-helpers.md#loopsexecute) |
-
-## When to write your own inbox
-
-Start with `loops.events` for timers, agent requests and background job results. If you need to control when to receive messages, [write your own inbox](loop-recipes.md#read-the-inbox-yourself) and call `loops.dispatch` or individual helpers. See the [loop reference](loops-reference.md#standard-loops-sandclaveloopsv1) for context, delivery and failure handling.
+For timers, agent requests and background jobs, pass [event handlers](standard-loops.md#run) to `run`. To read events yourself, pass each message to [`dispatch`](composable-helpers.md#dispatch) or control delivery in your own code. See the [loop reference](loops-reference.md) for failure handling.

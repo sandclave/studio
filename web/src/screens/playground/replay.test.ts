@@ -26,7 +26,7 @@ const sampleEvents: TraceEvent[] = [
 describe('playground replay helpers', () => {
   it('links QuickJS frames to the first matching draft file and line', () => {
     const files = { 'loop.ts': 'first()', 'lib/first.ts': 'function first() {\n  fail()\n}' }
-    const message = 'Error: fail\n    at handler (sandclave:loops/v1:430:38)\n    at first (lib/first.ts:2:3)\n    at loop (loop.ts:1:1)'
+    const message = 'Error: fail\n    at handler (sandclave:loops/v2:430:38)\n    at first (lib/first.ts:2:3)\n    at loop (loop.ts:1:1)'
     expect(findErrorSite(files, message)).toEqual({ file: 'lib/first.ts', line: 2, col: 3, snippet: 'fail()' })
     expect(findErrorSite({ 'assistant.ts': 'bad' }, 'SyntaxError\n    at inline.ts:1:3')?.file).toBe('assistant.ts')
     for (const frame of ['loop.ts:2:2', '/tmp/loop.ts:1:3', 'inline.ts:1:2', 'unknown.ts:1:1']) {

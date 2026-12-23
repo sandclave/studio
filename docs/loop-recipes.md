@@ -1,14 +1,14 @@
 # Loop recipes
 
-Use these examples when you need to control streaming, tool results or delivery yourself. For ordinary replies, [`onText`](standard-loops.md#loopsontext) already handles the inbox. A block starting with `// af-prelude-version: 2` is an entry file. Shorter fragments belong in the surrounding handler or file as indicated.
+Use these examples when you need to control streaming, tool results or delivery yourself. For ordinary replies, [`run`](standard-loops.md#run) already handles the inbox. A block starting with `// af-prelude-version: 2` is an entry file. Shorter fragments belong in the surrounding handler or file as indicated.
 
 ## Read the inbox yourself
 
-Receive one message, decide whether to answer, then wait again. This example keeps control of delivery while [`turn`](composable-helpers.md#loopsturn) handles the model request. Use [`dispatch`](composable-helpers.md#loopsdispatch) if several event types share this inbox.
+Receive one message, decide whether to answer, then wait again. This example keeps control of delivery while [`turn`](composable-helpers.md#turn) handles the model request. Use [`dispatch`](composable-helpers.md#dispatch) if several event types share this inbox.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { turn } from "sandclave:loops/v2";
 
 function loop() {
   while (true) {
@@ -17,7 +17,7 @@ function loop() {
       session.skip("expected_user_text");
       continue;
     }
-    const result = loops.turn(msg.text);
+    const result = turn(msg.text);
     session.send(result.ok ? result.text : "Please try again later.");
   }
 }
@@ -46,7 +46,7 @@ Keep the assistant’s calls and thinking blocks, add a result for each call usi
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run } from "sandclave:loops/v2";
 
 tool.def({
   name: "sum_numbers",
@@ -62,7 +62,7 @@ tool.def({
 });
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     const available = tools.list().filter(t => t.function.name === "sum_numbers");
     const messages: ChatMessage[] = [{ role: "user", content: msg.text }];
     for (let round = 0; round < 4; round++) {
@@ -357,12 +357,14 @@ Check `result.ok` for a [turn failure](loops-reference.md#turn-failures). Catch 
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, assistant } from "sandclave:loops/v2";
+
+const answer = assistant();
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     try {
-      return loops.respond(msg);
+      return answer(msg);
     } catch {
       return "I couldn't access the conversation. Please try again later.";
     }
@@ -370,7 +372,7 @@ function loop() {
 }
 ```
 
-Use [`retry`](composable-helpers.md#loopsretry) for a tool-free model request. For other repeatable reads, a small retry limit keeps a failing service from blocking the session indefinitely.
+Use [`retry`](composable-helpers.md#retry) for a tool-free model request. For other repeatable reads, a small retry limit keeps a failing service from blocking the session indefinitely.
 
 ### Retry with backoff
 
@@ -397,33 +399,33 @@ Set timeouts for HTTP and worker requests. Bound tool output and call counts sep
 
 ## Prompt assembly and token budgets
 
-Use [`loops.context`](composable-helpers.md#loopscontext) for the usual combination of instructions, recent dialogue and the user’s question. To add attachments to the current message, assemble a `ChatMessage[]` yourself. This example uses `llm.chat` and `memory` and needs a model that accepts the supplied media.
+Use [`context`](composable-helpers.md#context) for the usual combination of instructions, recent dialogue and the user’s question. To add attachments to the current message, assemble a `ChatMessage[]` yourself. This example uses `llm.chat` and `memory` and needs a model that accepts the supplied media.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, history, turn, remember } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     const info = agent.info();
     const messages: ChatMessage[] = [];
     if (info.instructions) messages.push({ role: "system", content: info.instructions });
-    messages.push(...loops.history(msg, 6));
+    messages.push(...history(msg, 6));
     messages.push({
       role: "user",
       parts: [{ type: "text", text: msg.text }, ...(msg.attachments ?? [])],
     });
-    const answer = loops.turn(token_budget(messages, info.history_budget));
-    if (answer.ok) loops.remember(msg, answer.text);
+    const answer = turn(token_budget(messages, info.history_budget));
+    if (answer.ok) remember(msg, answer.text);
     return answer;
   });
 }
 ```
 
-`onText` requires nonblank text, so send a question with the attachment. The current request carries [media parts](types-reference.md#mediapart). The saved exchange contains the text pair. If you also need to accept files sent without text, [read the inbox directly](#read-the-inbox-yourself).
+`run` requires nonblank text, so send a question with the attachment. The current request carries [media parts](types-reference.md#mediapart). The saved exchange contains the text pair. If you also need to accept files sent without text, [read the inbox directly](#read-the-inbox-yourself).
 
 ### What the budget keeps
 
 - `agent.info().instructions` includes any per-user instructions. `token_budget` estimates usage from characters, preserving the system message and newest input while trimming older history.
 - Keep each assistant tool call with its matching results and provider thinking blocks. The budget keeps or drops the group together. The newest group can exceed the budget. Missing call IDs or results still need fixing at the source.
-- Limit tool output at the source. A large result can displace previous messages. [`loops.turn`](loops-reference.md#chat-and-turn-options) also enforces separate byte limits. Check `usage.reasoning` when investigating model usage.
+- Limit tool output at the source. A large result can displace previous messages. [`turn`](loops-reference.md#chat-and-turn-options) also enforces separate byte limits. Check `usage.reasoning` when investigating model usage.

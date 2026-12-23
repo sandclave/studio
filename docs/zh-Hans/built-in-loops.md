@@ -23,16 +23,11 @@
 
 **找不到新建草稿？** 请先连接兼容的运行时。如果看到**浏览模板**，请查看此运行时提供的助手模板。连接步骤见[安装和连接](getting-started.md)。
 
-## 从内置对话开始写代码
+## 自己写一条回复
 
-如果已经添加了 `/help`，打开**循环**。草稿里已经有 `loops.onText`。在 `return loops.turn(...)` 之前添加 `if (msg.text === "/ping") return "pong";`，然后跳到第 3 步。
+打开**循环**，找到 `run` 调用。在已有的 `/help` 分支旁、调用模型之前，加入 `if (msg.text === "/ping") return "pong";`。用模拟场景测试 `/ping`，应当收到 `pong`。再运行起步场景，确保普通消息仍然正常。
 
-1. 如果还是内置文本助手，选择**用代码自定义回复**。预览差异后选择**更新草稿**。Studio 会保留工具设置和限制，并打开回复处理函数。
-2. 找到光标所在的 `/ping` 示例行，删除行首的 `//`。保存前即可测试。
-3. 点击 `/ping` 旁的**测试**。确认回复为 `pong`。再选择**起步场景 → 测试草稿**，检查普通消息是否仍然交给模型。
-4. 可以继续用**编辑回复**修改开头的固定命令。如果后面添加了自定义逻辑，请在源码中添加新分支。Studio 只识别自定义逻辑之前的连续固定命令。
-
-`loops.onText` 负责接收消息和发送回复。仅在需要自己处理收件箱和发送逻辑时，才从内置对话的**更多代码选项**中选择**将对话展开为可编辑的 TypeScript**。
+`run` 接收消息并发送处理函数返回的答案。要自行控制发送过程，可以[手动读取收件箱](loops.md#adapt-the-same-loop)，继续复用同一个行为。
 
 ## 选择行为
 
@@ -54,7 +49,7 @@
 | 文本处理器 | 回复前缀 | 无需模型即可回复 |
 | 事件处理器 | 默认回复 | Shell 任务的结果改变下一次状态回复 |
 
-文件读取助手是带只读文件工具的文本助手。工作流使用 `loops.onText` 收取用户文本，再用 `loops.workflow` 执行步骤。各函数的用法见[循环 API](loops-reference.md#standard-loops-sandclaveloopsv1)。
+文件读取助手是带只读文件工具的文本助手。工作流使用 `run` 收取用户文本，再用 `workflow` 执行步骤。各函数的用法见[循环 API](loops-reference.md#standard-loops-sandclaveloopsv2)。
 
 ### 试着修改一次
 
@@ -66,21 +61,29 @@
 
 ### 在添加代码时保留历史
 
-先选择记忆助手，再添加 `/help`。固定命令直接回复，不调用模型或读写历史。普通消息继续调用 `respond`。
+先选择记忆助手，再添加 `/help`。固定命令直接回复，不调用模型或读写历史。普通消息继续调用同一个 `answer(msg)`。
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, assistant } from "sandclave:loops/v2";
+
+const answer = assistant({ history: 6 });
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text === "/help") return "Ask about this project.";
-    return loops.respond(msg, { history: 6 });
+    return answer(msg);
   });
 }
 ```
 
-任务智能体的普通消息会调用 `loops.execute(msg.text)`。在更多代码选项中可展开收件循环。如果选项来自变量，请在源码中修改。
+### 添加第二个行为
+
+在文本助手草稿的**组合**面板中选择**添加行为**，保留“研究助手”和 `/research`。预览差异。新增的分支只处理以 `/research `（含空格）开头的消息，普通问题继续交给原处理函数。运行前请检查 `net.search` 和模型权限。
+
+通过**选择要配置的调用**切换目标。即使收件方式改为自定义循环，组合面板仍可单独编辑能识别的调用。选项来自函数或变量时，请在 TypeScript 中修改该表达式。**处理命令结果**会添加 `shellResult`，将任务状态写入 `session.state` 的 `lastJob`。
+
+在**事件 → 添加事件处理函数**中，还可以添加智能体请求、启动、定时器、cron 或兜底事件。先检查处理函数和所需权限，再更新草稿。
 
 ### 从示例开始
 
@@ -96,14 +99,14 @@ function loop() {
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
 
 const reader = tool.set([
   tool.builtin("files.read", { fixed: { workspace: "app", max_bytes: 2048 } }),
 ]);
 
 function loop() {
-  loops.chat({ tools: reader, maxToolCalls: 1 });
+  run(chat({ tools: reader, maxToolCalls: 1 }));
 }
 ```
 
@@ -150,14 +153,6 @@ expect_ops_exact: [tools.list, llm.chat, files.read, llm.chat]
 
 ## 代码有哪些变化？
 
-预设和代码修改的是同一个文件。添加命令后，预设会变成带默认分支的处理函数。默认分支沿用原来的选项，就能保留之前的行为。
+无论直接调用 `run(answer)`，还是在处理完各个命令后执行 `return answer(msg)`，都可以复用 `const answer = assistant({ history: 12 });`。即使改为[自行收件](loops.md#adapt-the-same-loop)，也只需修改外围逻辑。
 
-| 预设 | 添加命令前 | `onText` 中的默认分支 |
-| --- | --- | --- |
-| 文本助手 | [`chat`](standard-loops.md#loopschat) | [`turn`](composable-helpers.md#loopsturn) |
-| 记忆助手 | [`assistant`](standard-loops.md#loopsassistant) | [`respond`](composable-helpers.md#loopsrespond) |
-| 任务智能体 | [`agent`](standard-loops.md#loopsagent) | [`execute`](composable-helpers.md#loopsexecute) |
-
-## 什么时候需要自行接收消息
-
-处理多种事件可使用 `loops.events`。如果要[自行接收消息](loop-recipes.md#read-the-inbox-yourself)，可在收件循环中调用 `loops.dispatch` 或单独的辅助函数。详见[循环 API](loops-reference.md#standard-loops-sandclaveloopsv1)。
+要处理定时事件、工作请求和后台任务，请给 `run` 传入[事件处理函数](standard-loops.md#run)。如果自行接收消息，可逐条交给 [`dispatch`](composable-helpers.md#dispatch) 或自行控制发送过程。处理失败的方式见[循环 API](loops-reference.md)。

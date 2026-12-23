@@ -202,9 +202,6 @@ function matchGuide(source: string, query: string, ids?: string[], title = '') {
   const alias = exact ?? headings.find(h => h.text.toLowerCase().replaceAll('.', '_') === q)
   if (label === q) return { score: 8, anchor: '', snippet: snippet(source.split('\n', 4)[2] ?? '') }
   if (alias) return { score: exact ? 7 : 6, anchor: alias.id, snippet: alias.text }
-  // A bare method name such as "respond" should beat incidental prose matches.
-  const method = headings.find(h => h.text.toLowerCase() === 'loops.' + q)
-  if (method) return { score: 6, anchor: method.id, snippet: method.text }
   if (matches(label)) return { score: 5, anchor: '', snippet: snippet(source.split('\n', 4)[2] ?? '') }
   const heading = headings.find(h => matches(h.text.toLowerCase()))
   if (heading) return { score: 4, anchor: heading.id, snippet: heading.text }
@@ -228,7 +225,7 @@ export function searchDocs(query: string, limit = 20): DocResult[] {
   if (!query.trim() || limit <= 0) return []
   const out: (DocResult & { score: number })[] = []
   // Search a pasted call by its outer method, even with nested arguments.
-  const term = query.trim().replace(/^(\w+(?:\.\w+)+)\s*\([\s\S]*\);?$/, '$1')
+  const term = query.trim().replace(/^(\w+(?:\.\w+)*)\s*\([\s\S]*\);?$/, '$1')
   for (const page of available) {
     const hit = matchGuide(readDoc(page.slug) ?? '', term, docHeadingIDs(page.slug), docTitle(page))
     if (!hit) continue

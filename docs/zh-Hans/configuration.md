@@ -301,9 +301,9 @@ sandclave migrate blobs ./data/media -kind media -config sandclave.yaml
 **Sandclave Studio** 是一个用于构建和运维智能体的桌面与网页应用：写循环和指令、校验、把定义实时应用、与之对话、查看追踪、流程拓扑图与渠道事件、管理远程 Worker，并把结果持久化进部署配置。它住在自己的仓库 `sandclave/studio` 里 —— 没有嵌进二进制 —— 用管理员 Bearer 令牌与 `/admin/api/` 通信。
 
 - **概览**可[新建文本助手草稿](built-in-loops.md)或打开已有智能体。展开**运行时详情**可查看会话、渠道、存储、实例与计数器。
-- **项目工作台** —— 集成**智能体**、**编辑器**、**组合**（Compose）与**拓扑图**的统一工作台：按项目筛选、从标准助手模板（`personal-assistant-v1`、`standard-chat-v1`、`standard-file-reader-v1`）、群聊模板或空白创建、对话或删除智能体与派生方案，引导式组合 `sandclave:loops/v1` 并支持差异预览与可撤销编辑（或展开为 `loops.turn`），浏览**标准工具**（支持预设成员复选框）与面向入口文件的**配方**，运行零写入**测试草稿**（0 断言显示 `未断言` / `Unasserted`，并标明模型与指令来源），通过 `QuickOpen` 跳转到符号，编辑多文件循环包、指令与共享包，并查看实时拓扑图（`/admin/api/studio/projects*`）。
+- **项目工作台** —— 集成**智能体**、**编辑器**、**组合**（Compose）与**拓扑图**的统一工作台：按项目筛选、从标准助手模板（`personal-assistant-v1`、`standard-chat-v1`、`standard-file-reader-v1`）、群聊模板或空白创建、对话或删除智能体与派生方案，引导式组合 `sandclave:loops/v2` 并支持差异预览与可撤销编辑，浏览**标准工具**（支持预设成员复选框）与面向入口文件的**配方**，运行零写入**测试草稿**（0 断言显示 `未断言` / `Unasserted`，并标明模型与指令来源），通过 `QuickOpen` 跳转到符号，编辑多文件循环包、指令与共享包，并查看实时拓扑图（`/admin/api/studio/projects*`）。
 - 新建或打开静态智能体时，**循环**页会同时显示**组合**面板和可编辑的 TypeScript。可以添加命令和工具、直接编辑代码或**测试草稿**。在**配置**中设置名称、模型、能力、技能和预算，在**指令**中编辑提示词，在 **YAML** 中直接编辑定义。派生方案默认打开**配置**。点击**文件**管理文件和共享包，在**结果面板**中查看诊断与测试记录。*校验*会检查 prelude 指令与智能体定义；*应用*装进运行时；*应用并保存*（默认）写进配置。
-- **调试台** —— 三栏工作区：左侧会话列表、中间主区域（**追踪 / 流程图 / 回放与评测 / 对比**，支持紧凑渲染 `loops.chat` / `loops.onText` / `loops.turn` 节点并将 0 断言运行标记为 `未断言`）、右侧**对话**提示框。每条对话串是一个独立会话（`<agent>|studio:<thread>`），支持可选的*以用户身份* UUID 作用域。
+- **调试台** —— 三栏工作区：左侧会话列表、中间主区域（**追踪 / 流程图 / 回放与评测 / 对比**，支持紧凑渲染 `chat` / `run` / `turn` 节点并将 0 断言运行标记为 `未断言`）、右侧**对话**提示框。每条对话串是一个独立会话（`<agent>|studio:<thread>`），支持可选的*以用户身份* UUID 作用域。
 - **渠道** —— 管理 `webhook`、`telegram`、`qq`、`feishu`、`wecom`、`discord`、`slack`、`onebot11`、`onebot12`、`email`、`github` 和 `chat` 渠道；密钥保持只写。轮询、WebSocket、Gateway、Socket 和邮件渠道在保存后热重载；HTTP webhook 路由在下次重启时绑定。
 - **配置中心** —— 统一配置中心，涵盖**模型**（`sandclave` Router、`anthropic`、`openai`、`openai-responses`、`gemini`、`rerank`、`openai-decisions`、`gemini-decisions`、`systemone`）、**记忆**（`memory.backends` 与 `profiles.memory`）、**安全**（`profiles.safety`、`safety.classifiers` 与 `safety.script_filters`）、**凭据**（全局与按用户）、**限额与预设**、**插件**（`/admin/api/studio/plugins*` 自定义 TypeScript 插件包与覆写）以及**原始 YAML**（`/admin/api/config*`）。
 - **配置中心 → 用户身份**用于设置个人资料和注册策略。点击**检查 YAML 更改**，确认并保存，再重启运行时。只启用个人资料不会开放公开用户 API。
@@ -1039,7 +1039,7 @@ packages:
   my_agent: ./loops/my-agent   # 智能体通过 loop: package:my_agent 引用
 ```
 
-运行时还内置了两个标准包：`standard_tools`（由 `tool.use(...)` / `tool.set(...)` / `tool.builtin(...)` 自动加载，或通过 `// af-import: standard_tools` 引入）与 `sandclave:loops/v1`（通过 `import { loops } from "sandclave:loops/v1"` 引入）。
+运行时还内置了两个标准包：`standard_tools`（由 `tool.use(...)` / `tool.set(...)` / `tool.builtin(...)` 自动加载，或通过 `// af-import: standard_tools` 引入）与 `sandclave:loops/v2`（通过 `import { run, assistant } from "sandclave:loops/v2"` 引入）。
 
 ### `tools.policy` 与 `tools.http`
 

@@ -134,7 +134,7 @@ async function exercise(browser, layout, web) {
     await testDraft(help, 'The project is Juniper.', 'Juniper.')
     await visible('#3 → #2 → #1')
     if (layout === 'file') {
-      const broken = original.replace('return loops.respond', 'throw new Error("Custom failure.");\n    return loops.respond')
+      const broken = original.replace('return answer', 'throw new Error("Custom failure.");\n    return answer')
       const line = broken.split('\n').findIndex(l => l.includes('Custom failure.')) + 1
       await replace(broken)
       await button('Test draft').click()
@@ -145,7 +145,7 @@ async function exercise(browser, layout, web) {
       })
     }
     const edited = original.replace(help, 'Updated help.').replace(
-      'loops.onText(msg => {', 'loops.onText(msg => {\n    if (msg.text.startsWith("/echo ")) return msg.text.slice(6);',
+      'run(msg => {', 'run(msg => {\n    if (msg.text.startsWith("/echo ")) return msg.text.slice(6);',
     )
     await replace(edited)
     // The quick start promises that editing the loop reruns the same three
@@ -297,7 +297,7 @@ async function exercise(browser, layout, web) {
       await testDraft(help, 'The project is Juniper.', 'Juniper.')
       await page.goto(web + '/#/new-agent?template=standard-chat-v1')
       await visible('standard-chat-v1')
-      assert.match(await page.locator('.cm-content:visible').first().innerText(), /loops\.chat\(\)/)
+      assert.match(await page.locator('.cm-content:visible').first().innerText(), /run\(chat\(\)\)/)
       await page.goto(web + '/#/new-agent?template=standard-researcher-v1')
       const behavior = page.getByRole('combobox', { name: 'Behavior', exact: true })
       assert.equal(await behavior.inputValue(), 'researcher')

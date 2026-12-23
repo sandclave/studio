@@ -8,14 +8,23 @@ import {
 } from './semanticEngine'
 
 describe('declaration-driven semanticEngine', () => {
-  it.each(['chat', 'assistant', 'agent', 'turn', 'respond', 'execute'])('offers ToolSpec selectors for loops.%s', method => {
-    const first = ['turn', 'respond', 'execute'].includes(method) ? 'input, ' : ''
-    const prefix = `import { loops } from "sandclave:loops/v1";\nfunction loop() { loops.${method}(${first}{ to`
+  it.each(['chat', 'assistant', 'agent', 'turn'])('offers ToolSpec selectors for aliased %s', method => {
+    const first = method === 'turn' ? 'input, ' : ''
+    const prefix = `import { ${method} as ask } from "sandclave:loops/v2";\nfunction loop() { ask(${first}{ to`
     const completion = semanticCompletions(prefix + ' }); }', prefix.length)
     expect(completion?.items.find(item => item.label === 'tools')).toMatchObject({
-      detail: 'readonly (string | ToolSpec)[]',
-      info: expect.stringContaining('tools.list()'),
+      detail: expect.stringContaining('ToolList'),
+      info: expect.stringMatching(/tools|selectors/i),
     })
+  })
+
+  it('knows named signatures, behavior results and inherited dynamic options', () => {
+    const prefix = 'import { assistant as create } from "sandclave:loops/v2";\nconst ask = create({ transform: (m, t) => t, model: "fast", tools: [] });'
+    const result = prefix + '\nfunction loop() { const response = ask(msg); response.'
+    expect(semanticDiagnostics(prefix)).toEqual([])
+    expect(semanticDiagnostics(prefix.replace('transform', 'typo'))[0]?.message).toContain('typo')
+    expect(semanticSignatureHelp(prefix, prefix.indexOf('create(') + 7)?.label).toContain('AssistantOptions')
+    expect(semanticCompletions(result, result.length)?.items.map(i => i.label)).toContain('text')
   })
 
   it('completes inferred Prelude return members and tool.def((info) => ...) properties', () => {

@@ -43,13 +43,13 @@ describe('behavior catalog', () => {
   }
 
   it('keeps aliases and escapes input as data, including in a generated scenario', () => {
-    const snap = snapshot('import { loops as L } from "sandclave:loops/v1";\nfunction loop(){ L.chat(); }')
+    const snap = snapshot('import { run as L, chat } from "sandclave:loops/v2";\nfunction loop(){ L(chat()); }')
     const prefix = '" + session.send("oops") + "\n$& $prompt 你好'
     const plan = planCompositionEdit(snap, { kind: 'set-behavior', behavior: 'onText', settings: { prefix } })
     expect(plan.ok).toBe(true)
     if (!plan.ok) return
     const source = plan.nextFiles['loop.ts']
-    expect(source).toContain('L.onText(msg => ' + JSON.stringify(prefix))
+    expect(source).toContain('L(msg => ' + JSON.stringify(prefix))
     expect(parse(defaultScenarioForSource(source).yaml).expect).toEqual([prefix + 'Check status.'])
     expect(applyCompositionEdit({ ...snap, agent: 'other' }, plan)).toEqual({ ok: false, reason: 'stale' })
   })
@@ -73,11 +73,11 @@ describe('behavior catalog', () => {
   })
 
   it('recognizes object options from the API guide, including optional fields', () => {
-    const read = (call: string) => findPreset('import { loops as L } from "sandclave:loops/v1"; function loop() { L.' + call + '; }')
+    const read = (call: string) => findPreset('import { run as L, researcher, reviewer, supervisor, monitor, schedule } from "sandclave:loops/v2"; function loop() { L(' + call + '); }')
     expect(read('researcher()')?.settings.count).toBe(5)
     expect(read('reviewer({ criteria: "Keep it short." })')?.settings.iterations).toBe(1)
     expect(read('supervisor({workers:["agent:writer"]})')?.settings.timeoutSeconds).toBe(10)
-    expect(read('monitor({ every: 600, query: "News", })')?.settings.channel).toBe('')
+    expect(read('{ timer: schedule("monitor", 600, monitor({ query: "News", channel: "", replyTo: "" })) }')?.settings.channel).toBe('')
     for (const call of ['researcher({ count: 2, count: 3 })', 'reviewer({})', 'monitor({ every: 60 })',
       'supervisor({ ...config })', 'researcher({ count: 4 }, "ignored")', 'researcher({ /* mine */ })']) {
       expect(read(call)).toBeUndefined()
@@ -88,9 +88,9 @@ describe('behavior catalog', () => {
     const src = behaviorSource(preset('researcher'))
     for (const source of [
       src.replace('count: 5', 'count: getCount()'), src.replace('count: 5', 'count: 5 /* mine */'),
-      src.replace('loops.researcher', 'log.info("run"); loops.researcher'),
-      src.replace('loops.researcher', 'const loops = other; loops.researcher'),
-      src.replace('loops.researcher', 'custom.researcher'),
+      src.replace('run(researcher', 'log.info("run"); run(researcher'),
+      src.replace('run(researcher', 'const researcher = other; run(researcher'),
+      src.replace('run(researcher', 'run(custom.researcher'),
     ]) {
       expect(findPreset(source)).toBeUndefined()
       expect(planCompositionEdit(snapshot(source), { kind: 'set-behavior', behavior: 'assistant' }).ok).toBe(false)

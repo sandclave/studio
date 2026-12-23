@@ -1,41 +1,43 @@
 # Composable helpers
 
-Keep [`loops.onText`](standard-loops.md#loopsontext) in charge of receiving messages and sending replies. Inside it, use a helper for the part that changes. Here the same assistant can answer a command, take a one-off question or continue the conversation.
+Keep [`run`](standard-loops.md#run) in charge of receiving messages and sending replies. Inside it, use a helper for the part that changes. Here the same assistant can answer a command, take a one-off question or continue the conversation.
 
 ## Commands and conversation
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, assistant, turn } from "sandclave:loops/v2";
+
+const answer = assistant({ history: 6 });
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     const text = msg.text.trim();
     if (text === "/help") return "Use /once for a standalone question.";
     if (/^\/once(?:\s|$)/.test(text)) {
       const question = text.slice(5).trim();
-      return question ? loops.turn(question) : "Please add a question.";
+      return question ? turn(question) : "Please add a question.";
     }
-    return loops.respond(msg, { history: 6 });
+    return answer(msg);
   });
 }
 ```
 
 Try `/help` first. It works locally. Send `/once What is Git?` for a single model answer. Send `My project is Juniper` and then `What is my project?` to exercise history. The last two messages need a dialogue store and `memory`. All model paths need `llm.chat`. Trace capture has separate settings.
 
-### `loops.turn`
+### `turn`
 
-Use `turn(msg.text, options)` for the same independent answer as [`chat`](standard-loops.md#loopschat). A string includes the agent’s instructions. An array supplies the complete conversation, so include your own system message if needed. `turn` leaves the input unchanged and returns a `TurnResult` without sending or saving it.
+Use `turn(msg.text, options)` for the same independent answer as [`chat`](standard-loops.md#chat). A string includes the agent’s instructions. An array supplies the complete conversation, so include your own system message if needed. `turn` leaves the input unchanged and returns a `TurnResult` without sending or saving it.
 
-Return the result directly to let `onText` send the answer or a generic failure message. To write your own fallback, check `ok` first.
+Return the result directly to let `run` send the answer or a generic failure message. To write your own fallback, check `ok` first.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, turn } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
-    const answer = loops.turn(msg.text);
+  run(msg => {
+    const answer = turn(msg.text);
     if (answer.ok) return answer.text;
     if (answer.reason === "empty_response") return "Could you rephrase that?";
     return "I couldn't answer this time.";
@@ -45,29 +47,25 @@ function loop() {
 
 Both outcomes report `rounds` and `calls`. Invalid options and some host operations throw exceptions. See [failure reasons](loops-reference.md#turn-failures) and [handling exceptions](loop-recipes.md#catch-failures-per-turn).
 
-### `loops.respond`
-
-`loops.respond(msg, options?) → TurnResult` builds a budgeted context from the incoming message and recent history, generates an answer and stores a successful text pair before returning it. This is the single-message form of [`loops.assistant`](standard-loops.md#loopsassistant). It needs `llm.chat`, `memory` and a dialogue store.
-
 ## Filter tools per message
 
-For a fixed selection, [register the tools once](standard-tools.md#start-with-one-tool) and pass the names. To offer **every visible tool**, including custom tools, you can return `loops.turn(msg.text, { tools: tools.list(), maxToolCalls: 2 })`. The limit covers two calls in total, even across several rounds. It leaves the entire list available to the model.
+For a fixed selection, [register the tools once](standard-tools.md#start-with-one-tool) and pass the names. To offer **every visible tool**, including custom tools, you can return `turn(msg.text, { tools: tools.list(), maxToolCalls: 2 })`. The limit covers two calls in total, even across several rounds. It leaves the entire list available to the model.
 
 To control which tools the model sees, filter the `ToolSpec[]` inside the handler. Here `/docs` allows a read. The directory listing stays hidden from the model on every branch.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, turn } from "sandclave:loops/v2";
 
 tool.use("files", { only: ["list", "read"], fixed: { workspace: "app" } });
 
 function loop() {
-  loops.onText(msg => {
-    if (!msg.text.startsWith("/docs ")) return loops.turn(msg.text);
+  run(msg => {
+    if (!msg.text.startsWith("/docs ")) return turn(msg.text);
 
     const readers = tools.list().filter(spec => spec.function.name === "files_read");
     if (!readers.length) return "File reading is unavailable.";
-    return loops.turn(msg.text, { tools: readers, maxToolCalls: 1 });
+    return turn(msg.text, { tools: readers, maxToolCalls: 1 });
   });
 }
 ```
@@ -97,30 +95,30 @@ expect_ops_exact: [llm.chat, tools.list, tools.list, llm.chat, files.read, llm.c
 
 **Why two list operations?** The handler selects names from the first list. The turn checks those names against the latest visible definitions before calling the model. Dynamic factories can run on both calls. To use a fixed reader with one lookup, register it with `tool.set` and pass the returned list as in the [built-in example](built-in-loops.md#read-a-file-with-a-built-in-tool).
 
-You can mix names and specs. For example, `tools: [...readers, "files_list"]` adds listing to this branch when both tools are visible. Each name must appear only once. The same selection works with `loops.respond(msg, { tools: readers })` for history or `loops.execute(msg.text, { tools: readers })` for planning followed by execution.
+You can mix names and specs. For example, `tools: [...readers, "files_list"]` adds listing to this branch when both tools are visible. Each name must appear only once. For a reusable [`assistant`](standard-loops.md#assistant), supply `tools(msg)` and return the selection for that message.
 
 ## Scoped memory
 
-These four helpers require `memory` and a [dialogue store](memory.md). They use the same partition as `respond`, derived from the session, channel, sender, user and membership identifiers. Pass the original user message so that identity stays intact.
+These four helpers require `memory` and a [dialogue store](memory.md). They use the same partition as `assistant`, derived from the session, channel, sender, user and membership identifiers. Pass the original user message so that identity stays intact.
 
-### `loops.history`
+### `history`
 
-`loops.history(msg, limit?) → ChatMessage[]` reads the user and assistant messages from recent turns. The limit counts turns, from 1 to 100, default 20. A turn can contain multiple messages. Tool transcripts are excluded.
+`history(msg, limit?) → ChatMessage[]` reads the user and assistant messages from recent turns. The limit counts turns, from 1 to 100, default 20. A turn can contain multiple messages. Tool transcripts are excluded.
 
-### `loops.recall`
+### `recall`
 
-`loops.recall(msg, limit?) → TurnHit[]` searches the same partition using `msg.text`. Each hit includes `turn` and `key` and may include a score. The default is 6 hits, range 1–20. Use a searchable store and handle an empty result.
+`recall(msg, limit?) → TurnHit[]` searches the same partition using `msg.text`. Each hit includes `turn` and `key` and may include a score. The default is 6 hits, range 1–20. Use a searchable store and handle an empty result.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, history, recall } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text === "/recent") {
-      return "Recent messages: " + loops.history(msg, 3).length;
+      return "Recent messages: " + history(msg, 3).length;
     }
-    const hits = loops.recall(msg, 3);
+    const hits = recall(msg, 3);
     return hits.length ? "Matching turns: " + hits.length : "No matches.";
   });
 }
@@ -128,26 +126,26 @@ function loop() {
 
 This example only reads. Run it against a thread with saved turns. A new thread can legitimately return zero for both queries.
 
-### `loops.context`
+### `context`
 
-`loops.context(msg, limit?) → ChatMessage[]` combines effective instructions, recent dialogue and the current user text, then applies the history token budget. The turn limit is the same as `history`. Pass the array directly to `turn` to avoid repeating the current message.
+`context(msg, limit?) → ChatMessage[]` combines effective instructions, recent dialogue and the current user text, then applies the history token budget. The turn limit is the same as `history`. Pass the array directly to `turn` to avoid repeating the current message.
 
-### `loops.remember`
+### `remember`
 
-`loops.remember(msg, text) → TurnRecord` stores the user text and final nonblank reply using the message ID. Use it when you control which answer deserves to be saved. Calling it after `respond` would attempt a second write.
+`remember(msg, text) → TurnRecord` stores the user text and final nonblank reply using the message ID. Use it when you control which answer deserves to be saved. If the handler already saves replies, set `remember: false` on the assistant to avoid saving twice.
 
 ### Save only the revised answer
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, turn, context, evaluate, remember } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
-    const draft = loops.turn(loops.context(msg, 6));
+  run(msg => {
+    const draft = turn(context(msg, 6));
     if (!draft.ok) return draft;
-    const final = loops.evaluate(draft.text, "Use short sentences. Keep all dates.");
-    if (final.ok) loops.remember(msg, final.text);
+    const final = evaluate(draft.text, "Use short sentences. Keep all dates.");
+    if (final.ok) remember(msg, final.text);
     return final;
   });
 }
@@ -157,62 +155,60 @@ The draft stays out of dialogue history. A failed model step skips the write. Th
 
 ## Planning and execution
 
-### `loops.plan`
+### `plan`
 
-`loops.plan(goal) → TurnResult` requests a short plan in one tool-free model call. Use it to preview an approach without executing the proposed actions.
-
-### `loops.execute`
-
-`loops.execute(goal, options?) → TurnResult` creates a plan, then runs one bounded turn with the goal and plan. Only that second step receives tool options. A failed plan ends the operation. Both helpers require `llm.chat`.
+`plan(goal) → TurnResult` requests a short plan in one tool-free model call. Use it to preview an approach without executing the proposed actions.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, agent, plan } from "sandclave:loops/v2";
+
+const performTask = agent();
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     const text = msg.text.trim();
     if (/^\/plan(?:\s|$)/.test(text)) {
       const goal = text.slice(5).trim();
-      return goal ? loops.plan(goal) : "Please add a goal.";
+      return goal ? plan(goal) : "Please add a goal.";
     }
-    return loops.execute(msg.text);
+    return performTask(msg);
   });
 }
 ```
 
 Send `/plan Write release notes` to preview a plan. Send `Write release notes` to plan and execute. The second message starts a fresh plan. If a specific plan needs approval, store it explicitly and check approval before taking action.
 
-For the same plan and execution on every message, use [`loops.agent`](standard-loops.md#loopsagent).
+For the same plan and execution on every message, use [`agent`](standard-loops.md#agent).
 
 ## Writing and revision
 
-### `loops.evaluate`
+### `evaluate`
 
-`loops.evaluate(draft, criteria) → TurnResult` asks the model to revise an existing draft once. On success, `text` holds the revised draft. For example, `loops.evaluate(draft, "Keep the dates.")` asks for new wording while retaining dates.
+`evaluate(draft, criteria) → TurnResult` asks the model to revise an existing draft once. On success, `text` holds the revised draft. For example, `evaluate(draft, "Keep the dates.")` asks for new wording while retaining dates.
 
-### `loops.review`
+### `review`
 
-`loops.review(draft, criteria, iterations?) → TurnResult` feeds each revision into the next pass. Choose 1–3 passes, default 1. The first failed result stops the process. [`loops.reviewer`](standard-loops.md#loopsreviewer) also generates the initial draft.
+`review(draft, criteria, iterations?) → TurnResult` feeds each revision into the next pass. Choose 1–3 passes, default 1. The first failed result stops the process. [`reviewer`](standard-loops.md#reviewer) also generates the initial draft.
 
-### `loops.workflow`
+### `workflow`
 
-`loops.workflow(input, steps) → TurnResult` passes text through 1–16 sequential steps. A prompt string starts a model turn with the previous value. A callback can return nonblank text or a `TurnResult`. A failed result stops the chain, while exceptions propagate. Each model step has its own tool limits.
+`workflow(input, steps) → TurnResult` passes text through 1–16 sequential steps. A prompt string starts a model turn with the previous value. A callback can return nonblank text or a `TurnResult`. A failed result stops the chain, while exceptions propagate. Each model step has its own tool limits.
 
-### `loops.retry`
+### `retry`
 
-`loops.retry(input, attempts?) → TurnResult` retries a tool-free model turn only for `model_failed`. The limit includes the first attempt, default 2, range 1–3. An empty reply ends the operation immediately. Keep writes, worker requests and other effects outside retry logic.
+`retry(input, attempts?) → TurnResult` retries a tool-free model turn only for `model_failed`. The limit includes the first attempt, default 2, range 1–3. An empty reply ends the operation immediately. Keep writes, worker requests and other effects outside retry logic.
 
 ### Draft, revise and format a headline
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, workflow, retry, review } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => loops.workflow(msg.text, [
-    topic => loops.retry("Write a headline for " + topic, 2),
-    draft => loops.review(draft, "Use at most five words.", 1),
+  run(msg => workflow(msg.text, [
+    topic => retry("Write a headline for " + topic, 2),
+    draft => review(draft, "Use at most five words.", 1),
     headline => headline.trim().toUpperCase(),
   ]));
 }
@@ -233,25 +229,25 @@ expect_ops_exact: [llm.chat, llm.chat]
 
 ## Delegating work
 
-### `loops.delegate`
+### `delegate`
 
-`loops.delegate(address, payload, timeoutSeconds?) → Record<string, unknown>` sends one request and returns its reply payload. The default timeout is 30 seconds. Grant `agent.request` and allow the destination in `can_contact`. Contact and timeout errors throw. Validate the reply before using it.
+`delegate(address, payload, timeoutSeconds?) → Record<string, unknown>` sends one request and returns its reply payload. The default timeout is 30 seconds. Grant `agent.request` and allow the destination in `can_contact`. Contact and timeout errors throw. Validate the reply before using it.
 
-### `loops.batch`
+### `batch`
 
-`loops.batch(items, process) → R[]` calls `process(item, index)` sequentially for up to 32 items and returns results in input order. An exception stops the batch. A returned failure object is an ordinary array element.
+`batch(items, process) → R[]` calls `process(item, index)` sequentially for up to 32 items and returns results in input order. An exception stops the batch. A returned failure object is an ordinary array element.
 
 ### Keep partial results when a worker times out
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, batch, delegate } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
-    const reports = loops.batch(["agent:writer", "agent:editor"], address => {
+  run(msg => {
+    const reports = batch(["agent:writer", "agent:editor"], address => {
       try {
-        const reply = loops.delegate(address, { text: msg.text }, 5);
+        const reply = delegate(address, { text: msg.text }, 5);
         if (reply.ok !== false && typeof reply.text === "string" && reply.text.trim()) {
           return address + " — " + reply.text;
         }
@@ -265,31 +261,27 @@ function loop() {
 }
 ```
 
-This example allows five seconds per worker and returns a status line for each one. Catching failures inside the callback keeps the second request independent of the first. Use [`loops.supervisor`](standard-loops.md#loopssupervisor) when you need a model to combine successful replies.
+This example allows five seconds per worker and returns a status line for each one. Catching failures inside the callback keeps the second request independent of the first. Use [`supervisor`](standard-loops.md#supervisor) when you need a model to combine successful replies.
 
-Use [`loops.worker`](standard-loops.md#loopsworker) on the receiving side. A worker responds to a request with a payload. The caller decides what the user sees.
+Use [`run({ request })`](standard-loops.md#run) on the receiving side. A worker responds to a request with a payload. The caller decides what the user sees.
 
 ## Routing and delivery
 
-### `loops.route`
+### `dispatch`
 
-`loops.route(msg, options) → string or TurnResult` chooses a local handler or a fixed address using the first word or your `select(msg)` function. A remote target needs `agent.request` and contact permission. The caller decides how to deliver the result.
-
-### `loops.dispatch`
-
-`loops.dispatch(msg, handlers) → void` handles one event you already received. It sends the text handler’s reply, correlates a request handler’s payload with its request ID, and skips unhandled events without a fallback. Other callbacks handle their own effects.
+`dispatch(msg, handlers) → void` handles one event you already received. It sends the text handler’s reply, correlates a request handler’s payload with its request ID, and skips unhandled events without a fallback. Other callbacks handle their own effects.
 
 ### Mix local commands and worker requests
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { dispatch, router } from "sandclave:loops/v2";
 
 function loop() {
   while (true) {
     const msg = session.inbox();
-    loops.dispatch(msg, {
-      text: input => loops.route(input, {
+    dispatch(msg, {
+      text: router({
         routes: { "/status": () => "Ready." },
         fallback: () => "Try /status.",
       }),
@@ -299,5 +291,41 @@ function loop() {
 }
 ```
 
-Here `route` selects the reply and `dispatch` sends it. To let the library read the inbox too, pass the same handlers to [`loops.events`](standard-loops.md#loopsevents). Use [mock requests and timer events](testing.md#test-a-behavior-preset) to test each branch.
-If routing is all you need, pass the options directly to [`loops.router`](standard-loops.md#loopsrouter).
+Here `router` selects the reply and `dispatch` sends it. To let the library read the inbox too, pass the same handlers to [`run`](standard-loops.md#run). Use [mock requests and timer events](testing.md#test-a-behavior-preset) to test each branch.
+See [`router`](standard-loops.md#router) for routing by first word and remote contacts.
+
+## Inbox types
+
+### `isText`
+
+Narrows a user message to one with nonblank text. Pass the narrowed message to any [text behavior](standard-loops.md#assistant). To handle attachments without text, inspect the original message separately.
+
+### `isRequest`
+
+Checks for an agent request with a request ID and payload. Call `agent.reply` with that ID when you handle delivery yourself. A plain message from an agent can lack a request ID.
+
+### `isShellResult`
+
+Narrows a background shell completion to a message with a job payload. A completed job can have a nonzero exit code. This example records the status and uses [`dispatch`](#dispatch) for text replies.
+
+```ts
+// af-prelude-version: 2
+import { chat, dispatch, isText, isRequest, isShellResult } from "sandclave:loops/v2";
+
+const answer = chat();
+
+function loop() {
+  while (true) {
+    const msg = session.inbox();
+    if (isShellResult(msg)) {
+      session.state.set("latest", msg.payload.state);
+    } else if (isRequest(msg)) {
+      agent.reply(msg.provenance.request_id, { state: session.state.get("latest") ?? "unknown" });
+    } else if (isText(msg)) {
+      dispatch(msg, answer);
+    } else {
+      session.skip("unhandled");
+    }
+  }
+}
+```

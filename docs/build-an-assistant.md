@@ -18,7 +18,7 @@ A live test contacts the provider and may incur charges. Check the result before
 2. Open **Config** and enter an unused name such as `editor-demo`. Select your chat model and check that the agent can use `llm.chat`.
 3. Choose **Test draft**. Look for **Mocked** and inspect the assertions. This runs the draft without applying it. A passing mock checks the loop's behavior with scripted responses. Your provider credentials still need a live test.
 
-A Text assistant sends only the current question and instructions to the model. For follow-up questions, choose [Assistant with history](standard-loops.md#loopsassistant) and configure [memory](memory.md).
+A Text assistant sends only the current question and instructions to the model. For follow-up questions, choose [Assistant with history](standard-loops.md#assistant) and configure [memory](memory.md).
 
 ## Add a command before going live
 
@@ -28,16 +28,17 @@ If your draft already handles `/help`, [test both paths](testing.md#test-both-pa
 2. Choose **Review changes → Update draft**. Run **Test draft** to check the selected `/help` scenario. Switch to **Starter scenario** and test again to exercise the model path.
 3. Use **Edit reply** to change the text or remove the command. **Undo compose edit** is available while the draft still matches the last change.
 
-In **Loop**, look beside **Compose** to see the generated `loops.onText` handler. The command returns text directly. Other messages go to `loops.turn`. The wrapper sends the returned reply, so leave `session.send` out of the handler.
+In **Loop**, look beside **Compose** to see the generated `run` handler. The command returns text directly. Other messages call the same `chat` behavior. The wrapper sends the returned reply, so leave `session.send` out of the handler.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
+  const answer = chat();
+  run(msg => {
     if (msg.text === "/help") return "Send a sentence to rewrite.";
-    return loops.turn(msg.text);
+    return answer(msg);
   });
 }
 ```

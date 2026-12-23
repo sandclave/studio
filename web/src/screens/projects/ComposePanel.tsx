@@ -5,7 +5,7 @@ import { useId, useState } from 'react'
 import { AlertTriangle, Code2, Eye, FlaskConical, Plus, Terminal, Trash2 } from 'lucide-react'
 import { Button, Chip, Field, Input, Modal, Textarea } from '@/components/ui'
 import { t } from '@/i18n'
-import type { CompositionAnalysis, CompositionIntent, LoopTarget } from '@/script/composition'
+import { events, factories, type EventName, type FactoryMethod, type CompositionAnalysis, type CompositionIntent, type LoopTarget } from '@/script/composition'
 import { missingToolCapabilities } from '@/script/standardTools'
 import { standardLoopsDescriptor, standardLoopsLibrarySource } from '@/script/standardLoops.generated'
 
@@ -45,17 +45,17 @@ function Limits({
 }) {
   const defaults = standardLoopsDescriptor.defaults
   const bounds = standardLoopsDescriptor.bounds
-  const withHistory = target.method === 'assistant' || target.method === 'respond'
+  const withHistory = target.method === 'assistant'
   const [history, setHistory] = useState(String(target.history ?? 20))
   const [rounds, setRounds] = useState(String(target.maxToolRounds ?? defaults.maxToolRounds))
   const [calls, setCalls] = useState(String(target.maxToolCalls ?? defaults.maxToolCalls))
   const valid = (value: string, min: number, max: number) => /^\d+$/.test(value) && Number(value) >= min && Number(value) <= max
-  const hasComputedOptions = target.dynamicFields.some((field) => !['tools', 'maxToolCalls', 'maxToolRounds'].includes(field))
-  const roundsEditable = !hasComputedOptions && !target.dynamicFields.includes('maxToolRounds')
-  const callsEditable = !hasComputedOptions && !target.dynamicFields.includes('maxToolCalls')
+  const historyEditable = !target.dynamicFields.includes('history')
+  const roundsEditable = !target.dynamicFields.includes('maxToolRounds')
+  const callsEditable = !target.dynamicFields.includes('maxToolCalls')
   const roundsChanged = roundsEditable && Number(rounds) !== (target.maxToolRounds ?? defaults.maxToolRounds)
   const callsChanged = callsEditable && Number(calls) !== (target.maxToolCalls ?? defaults.maxToolCalls)
-  const historyChanged = withHistory && !hasComputedOptions && Number(history) !== (target.history ?? 20)
+  const historyChanged = withHistory && historyEditable && Number(history) !== (target.history ?? 20)
   const validHistory = !historyChanged || valid(history, 1, 100)
   const validRounds = !roundsEditable || valid(rounds, bounds.maxToolRounds.min, bounds.maxToolRounds.max)
   const validCalls = !callsEditable || valid(calls, bounds.maxToolCalls.min, bounds.maxToolCalls.max)
@@ -80,7 +80,7 @@ function Limits({
     <section className="space-y-2 border-b border-line py-3">
       <h3 className="font-semibold">{t('projects.compose.limits')}</h3>
       <div className="grid grid-cols-2 gap-2">
-        {withHistory && field(t('projects.compose.history'), history, setHistory, { min: 1, max: 100 }, !hasComputedOptions, validHistory)}
+        {withHistory && field(t('projects.compose.history'), history, setHistory, { min: 1, max: 100 }, historyEditable, validHistory)}
         {field(t('projects.compose.maxRounds', bounds.maxToolRounds), rounds, setRounds, bounds.maxToolRounds, roundsEditable, validRounds)}
         {field(t('projects.compose.maxCalls', bounds.maxToolCalls), calls, setCalls, bounds.maxToolCalls, callsEditable, validCalls)}
       </div>
@@ -136,17 +136,53 @@ function CommandForm({ current, commands, onCancel, onSubmit }: {
   )
 }
 
+function AddBehaviorForm({ onCancel, onSubmit }: {
+  onCancel: () => void
+  onSubmit: (id: FactoryMethod, command: string) => void
+}) {
+  const formId = useId()
+  const [id, setId] = useState<FactoryMethod>('researcher')
+  const [command, setCommand] = useState('/research')
+  const valid = commandPattern.test(command.trim())
+  return <Modal open onClose={onCancel} title={t('projects.compose.addBehavior')} width={480}
+    footer={<>
+      <Button onClick={onCancel}>{t('common.cancel')}</Button>
+      <Button type="submit" form={formId} variant="primary" disabled={!valid}>{t('projects.compose.reviewChanges')}</Button>
+    </>}>
+    <form className="grid gap-4" id={formId} onSubmit={event => {
+      event.preventDefault()
+      if (valid) onSubmit(id, command.trim())
+    }}>
+      <Field label={t('projects.compose.behavior')}>
+        <select aria-label={t('projects.compose.behavior')} value={id} className={inputClass}
+          onChange={e => { setId(e.target.value as FactoryMethod); setCommand('/' + e.target.value) }}>
+          {factories.map(b => <option key={b.id} value={b.id}>{t('agents.template.standard-' + b.id + '-v1.title')}</option>)}
+        </select>
+      </Field>
+      <Field label={t('projects.compose.command')} hint={t('projects.compose.routeHint')}>
+        <Input mono required value={command} aria-invalid={!valid} onChange={e => setCommand(e.target.value)} />
+      </Field>
+    </form>
+  </Modal>
+}
+
 export function ComposePanel({
   analysis, grants, contacts, persistent, entry, activeFile, targetId, onSelectTarget, onOpenEntry, onAddTools, onPlanIntent, onTestCommand, testing, onJumpToConfig, onJumpToSource,
 }: ComposePanelProps) {
   const [implOpen, setImplOpen] = useState(false)
   const [commandForm, setCommandForm] = useState<'new' | Command | null>(null)
+  const [addingBehavior, setAddingBehavior] = useState(false)
   const preset = analysis.preset
   const target = selectedLoopTarget(analysis, targetId)
-  const withHistory = target?.method === 'assistant' || target?.method === 'respond'
-  const task = target?.method === 'agent' || target?.method === 'execute'
+  const commands = analysis.targets.find(item => item.canAddCommand || item.commands?.length)
+  const handlers = analysis.events?.handlers
+  const available = events.filter(name => name !== 'shellResult' && !handlers?.[name])
+  const withHistory = target?.method === 'assistant'
+  const task = target?.method === 'agent'
   const jump = () => { if (target) onJumpToSource?.(target.file, target.line) }
-  const canEditTools = target && analysis.compatibleLoops && target.dynamicFields.every((field) => field === 'history' || field === 'maxToolRounds' || field === 'maxToolCalls')
+  const canEditTools = target?.configurable && analysis.compatibleLoops && !target.dynamicFields.includes('tools')
+  const behavior = preset ?? target?.behavior
+  const canSwitch = target?.canExpand && !!analysis.loopBodyRange
   const offered = new Set(target?.tools ?? [])
   const toolRows = new Map(analysis.registrations.tools.map((tool) => [tool.name, tool]))
   const registered = new Set(analysis.registrations.declaredNames)
@@ -225,11 +261,11 @@ export function ComposePanel({
       <section className="space-y-2 border-b border-line pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold">{t('projects.compose.behavior')}</h3>
-          {!preset && !target?.canExpand && (!showTargetChoice || target) && <Chip tone={target ? 'accent' : 'neutral'}>
-            {t(withHistory ? 'agents.template.standard-assistant-v1.title' : task ? 'agents.template.standard-agent-v1.title' : target?.method === 'chat' ? 'projects.compose.modeChat' : target ? 'projects.compose.modeTurn' : 'projects.compose.modeCustom')}
+          {!preset && !canSwitch && (!showTargetChoice || target) && <Chip tone={target ? 'accent' : 'neutral'}>
+            {t(withHistory ? 'agents.template.standard-assistant-v1.title' : task ? 'agents.template.standard-agent-v1.title' : target?.method === 'chat' ? 'projects.compose.modeChat' : target && !target.configurable ? 'agents.template.standard-' + target.method + '-v1.title' : target ? 'projects.compose.modeTurn' : 'projects.compose.modeCustom')}
           </Chip>}
         </div>
-        {(preset || target?.canExpand) && (
+        {(preset || canSwitch) && (
           <select aria-label={t('projects.compose.behavior')} className={inputClass} disabled={!analysis.compatibleLoops}
             value={preset?.behavior.id ?? target?.method}
             onChange={e => onPlanIntent({ kind: 'set-behavior', behavior: e.target.value as BehaviorId, targetId: preset ? undefined : target?.id })}>
@@ -237,16 +273,16 @@ export function ComposePanel({
               <option key={id} value={id}>{t('agents.template.standard-' + id + '-v1.title')}</option>)}
           </select>
         )}
-        {preset && <>
-          <p className="leading-relaxed text-muted">{t('agents.template.standard-' + preset.behavior.id + '-v1.description')}</p>
-          <BehaviorSettings key={JSON.stringify([preset.behavior.id, preset.settings])} call={preset} contacts={contacts} persistent={persistent} disabled={!analysis.compatibleLoops}
-            onReview={settings => onPlanIntent({ kind: 'set-behavior', behavior: preset.behavior.id, settings })} />
+        {behavior && <>
+          <p className="leading-relaxed text-muted">{t('agents.template.standard-' + behavior.behavior.id + '-v1.description')}</p>
+          <BehaviorSettings key={JSON.stringify([target?.id, behavior.behavior.id, behavior.settings, behavior.options?.dynamic])} call={behavior} contacts={contacts} persistent={persistent} disabled={!analysis.compatibleLoops}
+            onReview={settings => onPlanIntent({ kind: 'set-behavior', behavior: behavior.behavior.id, settings, targetId: preset ? undefined : target?.id })} />
           <div className="flex flex-wrap gap-2">
             {onJumpToConfig && <Button size="sm" onClick={onJumpToConfig}>{t('projects.compose.openConfig')}</Button>}
             <Button size="sm" icon={Eye} onClick={() => setImplOpen(true)}>{t('projects.compose.viewImpl')}</Button>
           </div>
         </>}
-        {target && <p className="leading-relaxed text-muted">{t(
+        {target?.configurable && <p className="leading-relaxed text-muted">{t(
           withHistory ? (target.dynamicFields.includes('history') ? 'projects.compose.historyInCode' :
             target.history === undefined ? 'agents.template.standard-assistant-v1.description' : 'projects.compose.historyConfigured') :
           task ? 'agents.template.standard-agent-v1.description' :
@@ -263,7 +299,7 @@ export function ComposePanel({
               {analysis.targets.map((call) => {
                 const sameLine = analysis.targets.filter((c) => c.file === call.file && c.line === call.line && c.method === call.method)
                 const ordinal = sameLine.length > 1 ? ` (#${sameLine.indexOf(call) + 1})` : ''
-                return <option key={call.id} value={call.id}>{`${call.binding}.${call.method}() · ${call.file}:${call.line}${ordinal}`}</option>
+                return <option key={call.id} value={call.id}>{`${call.name ? call.name + ' = ' : ''}${call.binding}() · ${call.file}:${call.line}${ordinal}`}</option>
               })}
             </select>
           </label>
@@ -271,11 +307,6 @@ export function ComposePanel({
         {!preset && !target && <p className="text-muted">{t(showTargetChoice ? 'projects.compose.pickTargetHint' : 'projects.compose.modeCustomHint')}</p>}
         {target && (
           <div className="flex flex-wrap gap-1.5">
-            {target.canAddCommand && standardLoopsDescriptor.methods.includes('onText') && (
-              <Button size="sm" icon={Terminal} onClick={() => setCommandForm('new')}>
-                {t('projects.compose.addCommand')}
-              </Button>
-            )}
             {canCustomize && (
               <Button size="sm" icon={Code2} onClick={() => onPlanIntent({ kind: 'customize-reply', targetId: target.id })}>
                 {t('projects.compose.customizeReply')}
@@ -289,26 +320,60 @@ export function ComposePanel({
             ) : codeActions}
           </div>
         )}
-        {target?.commands?.map((item) => (
+      </section>
+
+      {commands && <section className="space-y-2 border-b border-line py-3">
+        <h3 className="font-semibold">{t('projects.compose.commands')}</h3>
+        {commands.canAddCommand && <div className="flex flex-wrap gap-1.5">
+          <Button size="sm" icon={Terminal} onClick={() => setCommandForm('new')}>
+            {t('projects.compose.addCommand')}
+          </Button>
+          <Button size="sm" icon={Plus} onClick={() => setAddingBehavior(true)}>
+            {t('projects.compose.addBehavior')}
+          </Button>
+        </div>}
+        {commands.commands?.map((item) => (
           <div key={item.command} className="flex flex-wrap items-center gap-2 rounded border border-line bg-bg px-2.5 py-1.5">
             <code className="max-w-[35%] truncate">{item.command}</code>
             <span className="min-w-16 flex-1 truncate text-muted" title={item.reply}>{item.reply}</span>
             <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-              {onTestCommand && !showTargetChoice && <Button size="sm" icon={FlaskConical} disabled={testing}
+              {onTestCommand && <Button size="sm" icon={FlaskConical} disabled={testing}
                 aria-label={t('projects.compose.testCommand', item)} onClick={() => onTestCommand(item.command)}>
                 {t('projects.compose.test')}
               </Button>}
-              {analysis.compatibleLoops && standardLoopsDescriptor.methods.includes('onText') && <>
+              {analysis.compatibleLoops && <>
                 <Button size="sm" onClick={() => setCommandForm(item)}>{t('projects.compose.editReply')}</Button>
                 <Button size="sm" icon={Trash2} aria-label={t('projects.compose.removeCommand', item)}
-                  onClick={() => onPlanIntent({ kind: 'remove-command', targetId: target.id, command: item.command })} />
+                  onClick={() => onPlanIntent({ kind: 'remove-command', targetId: commands.id, command: item.command })} />
               </>}
             </div>
           </div>
         ))}
-      </section>
+      </section>}
 
-      {(!preset || target || toolNames.length > 0) && <section className="space-y-2 border-b border-line py-3">
+      {handlers && <section className="space-y-2 border-b border-line py-3">
+        <h3 className="font-semibold">{t('projects.compose.events')}</h3>
+        <div className="flex flex-wrap gap-1.5">
+          {events.map(name => handlers[name] && (
+            <Button key={name} size="sm" icon={Code2} disabled={!onJumpToSource}
+              onClick={() => onJumpToSource?.(entry, handlers[name]!)}>
+              {name}
+            </Button>
+          ))}
+          {!handlers.shellResult && <Button size="sm" icon={Plus}
+            onClick={() => onPlanIntent({ kind: 'add-event', event: 'shellResult' })}>
+            {t('projects.compose.addShellResult')}
+          </Button>}
+        </div>
+        {available.length > 0 && <select aria-label={t('projects.compose.addEvent')} className={inputClass} value=""
+          onChange={e => onPlanIntent({ kind: 'add-event', event: e.target.value as EventName })}>
+          <option value="" disabled>{t('projects.compose.addEvent')}</option>
+          {available.map(name => <option key={name} value={name}>{t('projects.compose.event.' + name)}</option>)}
+        </select>}
+        {handlers.timer && !persistent && <p className="text-xs text-muted">{t('projects.behavior.persist')}</p>}
+      </section>}
+
+      {(target ? target.configurable : !preset || toolNames.length > 0) && <section className="space-y-2 border-b border-line py-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="font-semibold">{t('projects.compose.tools')}</h3>
           <Button size="sm" icon={Plus} disabled={!analysis.compatibleTools || (analysis.targets.length > 0 && !canEditTools)}
@@ -348,14 +413,20 @@ export function ComposePanel({
         </Button>}
       </section>}
 
-      {target && (withHistory || toolNames.length > 0 || target.maxToolCalls !== undefined || target.maxToolRounds !== undefined || target.dynamicFields.length > 0) && <Limits key={JSON.stringify([target.id, target.history, target.maxToolRounds, target.maxToolCalls, target.dynamicFields])}
+      {target?.configurable && (withHistory || toolNames.length > 0 || target.maxToolCalls !== undefined || target.maxToolRounds !== undefined || target.dynamicFields.length > 0) && <Limits key={JSON.stringify([target.id, target.history, target.maxToolRounds, target.maxToolCalls, target.dynamicFields])}
         target={target} disabled={!analysis.compatibleLoops} onPlanIntent={onPlanIntent} onJump={jump} />}
 
-      {target && commandForm && (
-        <CommandForm key={target.id} current={commandForm === 'new' ? undefined : commandForm}
-          commands={target.commands ?? []} onCancel={() => setCommandForm(null)} onSubmit={(command, reply) => {
+      {commands && addingBehavior && (
+        <AddBehaviorForm onCancel={() => setAddingBehavior(false)} onSubmit={(behavior, command) => {
+          setAddingBehavior(false)
+          onPlanIntent({ kind: 'add-behavior', targetId: commands.id, behavior, command })
+        }} />
+      )}
+      {commands && commandForm && (
+        <CommandForm key={commands.id} current={commandForm === 'new' ? undefined : commandForm}
+          commands={commands.commands ?? []} onCancel={() => setCommandForm(null)} onSubmit={(command, reply) => {
           setCommandForm(null)
-          onPlanIntent({ kind: commandForm === 'new' ? 'add-command' : 'edit-command', targetId: target.id, command, reply })
+          onPlanIntent({ kind: commandForm === 'new' ? 'add-command' : 'edit-command', targetId: commands.id, command, reply })
         }} />
       )}
       <Modal open={implOpen} onClose={() => setImplOpen(false)} title={t('projects.compose.implTitle')} width={1040}>

@@ -1,7 +1,7 @@
 import { loopCapabilities } from './loopMethods'
 import { lookup } from './api'
 import { lex } from './lexer'
-import { parseImports, resolveRelativeImport } from './project'
+import { loopBindingsFromSource, parseImports, resolveRelativeImport } from './project'
 import { RuneText, type Token } from './token'
 
 export interface LoopHostCall {
@@ -143,13 +143,7 @@ export function extractLoopCalls(source: string): LoopHostCall[] {
   const { tokens } = lex(new RuneText(source))
   const out: LoopHostCall[] = []
   const seen = new Set<string>()
-  const loopsBindings = new Set<string>()
-  for (const imp of parseImports(source)) {
-    if (imp.spec !== 'sandclave:loops/v1') continue
-    for (const b of imp.bindings) {
-      if (!b.isType && b.kind === 'named' && b.orig === 'loops') loopsBindings.add(b.local)
-    }
-  }
+  const loopBindings = loopBindingsFromSource(source)
 
   for (let i = 0; i < tokens.length; i++) {
     const t0 = tokens[i]
@@ -173,25 +167,27 @@ export function extractLoopCalls(source: string): LoopHostCall[] {
         }
       }
     }
-    if (!path || parenIdx < 0) continue
-
-    const [lRoot, lMethod] = path.split('.')
-    if (loopsBindings.has(lRoot) && lMethod === 'delegate') path = 'agent.request'
-    if (loopsBindings.has(lRoot) && loopCapabilities(lMethod).includes('llm.chat')) {
-      const line = t0.line + 1
-      const key = `llm.chat:${lMethod}:${line}`
-      if (!seen.has(key)) {
-        seen.add(key)
-        out.push({
-          op: 'llm.chat',
-          capability: 'llm.chat',
-          target: lMethod[0].toUpperCase() + lMethod.slice(1),
-          dynamicTarget: false,
-          line,
-        })
+    const lMethod = loopBindings.get(t0.lit)
+    if (lMethod && !isDot(tokens[i - 1]) && tokens[i + 1]?.lit === '(') {
+      parenIdx = i + 1
+      if (lMethod === 'delegate') path = 'agent.request'
+      if (loopCapabilities(lMethod).includes('llm.chat')) {
+        const line = t0.line + 1
+        const key = `llm.chat:${lMethod}:${line}`
+        if (!seen.has(key)) {
+          seen.add(key)
+          out.push({
+            op: 'llm.chat',
+            capability: 'llm.chat',
+            target: lMethod[0].toUpperCase() + lMethod.slice(1),
+            dynamicTarget: false,
+            line,
+          })
+        }
+        continue
       }
-      continue
     }
+    if (!path || parenIdx < 0) continue
     const entry = lookup(path)
     if (!entry || entry.kind !== 'function') continue
 

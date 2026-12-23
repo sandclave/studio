@@ -10,10 +10,10 @@
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text !== "/check") return "Send /check to check README.md.";
     try {
       const result = shell.run("test -f README.md", { project: "app", timeout: 10 });
@@ -30,7 +30,7 @@ function loop() {
 
 ## 在后台执行
 
-当普通消息和后台任务共用收件箱时，请用 [`loops.events`](standard-loops.md#loopsevents)。`onText` 会跳过任务完成事件，单独使用它会错过结果。
+普通消息和后台任务共用收件箱时，给 [`run({ text, shellResult })`](standard-loops.md#run) 同时传入两类处理函数。只传入文本处理函数会跳过任务完成事件。
 
 耗时较长的任务可用 [`shell.start`](ops-reference.md#shellstart)。如需跨重载追踪任务，请将返回的作业 ID 和待处理任务一起写入[会话状态](session-lifecycle.md#sessionstate)，然后继续等待消息。作业可能乱序完成，请按 ID 匹配 `shell.result` 事件。
 

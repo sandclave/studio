@@ -31,7 +31,7 @@ export function RecipesDialog({
   const topics = (r: LoopRecipe) => {
     const source = r.code(preludeVersion)
     return Object.entries(standardLoopsDescriptor.groups)
-      .filter(([, methods]) => methods.some(m => source.includes('loops.' + m + '(')))
+      .filter(([, methods]) => methods.some(m => source.includes(m + '(')))
       .map(([group]) => t('projects.topic.' + group))
   }
   const matches = recipes.filter(r =>

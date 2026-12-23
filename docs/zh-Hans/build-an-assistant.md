@@ -18,7 +18,7 @@
 2. 打开**配置**，使用尚未占用的名称，例如 `editor-demo`。选择对话模型，确认智能体具备 `llm.chat` 能力。
 3. 选择**测试草稿**。确认结果标有**模拟执行**并检查断言。这一步直接运行草稿，无需应用。模拟测试通过表示循环能正确处理预设响应，提供商凭据仍需实时测试。
 
-文本助手只把当前问题和指令发给模型。要支持追问，请选择[记忆助手](standard-loops.md#loopsassistant)并配置[记忆](memory.md)。
+文本助手只把当前问题和指令发给模型。要支持追问，请选择[记忆助手](standard-loops.md#assistant)并配置[记忆](memory.md)。
 
 ## 先添加一条无需模型的命令
 
@@ -28,16 +28,17 @@
 2. 选择**预览修改 → 更新草稿**。选择**测试草稿**，查看 `/help` 的回复。切回初始场景再测一次，确认普通消息仍能交给模型。
 3. 选择**编辑回复**修改文本，或移除命令。草稿没有其他修改时，可以**撤销组合修改**。
 
-打开**循环**，在**组合**旁可查看生成的 `loops.onText`。命令分支直接返回文本，其他消息交给 `loops.turn`。处理函数返回后由运行时发送回复，无需再调用 `session.send`。
+打开**循环**，在**组合**旁可查看生成的 `run`。命令分支直接返回文本，其他消息继续交给同一个 `chat` 行为。处理函数返回后由运行时发送回复，无需再调用 `session.send`。
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
+  const answer = chat();
+  run(msg => {
     if (msg.text === "/help") return "Send a sentence to rewrite.";
-    return loops.turn(msg.text);
+    return answer(msg);
   });
 }
 ```

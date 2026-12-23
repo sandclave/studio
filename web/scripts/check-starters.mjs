@@ -98,13 +98,13 @@ try {
     ['chatStarter', mod.defaultChatStarter(2)],
     ['standardChatStarter', mod.standardChatStarter(2)],
     ['standardFileReaderStarter', mod.standardFileReaderStarter(2)],
-    ['customTextHandler', `import { loops } from "sandclave:loops/v1";
+    ['customTextHandler', `import { run, turn, chat } from "sandclave:loops/v2";
 const reader = tool.set(["files.list", tool.builtin("files.read"), { name: "status", handler() { return "ok" } }]);
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text === "/help") return "Ask about a file.";
     const transcript: ChatMessage[] = [{ role: "user", content: msg.text }];
-    return loops.turn(transcript, { tools: reader });
+    return turn(transcript, { tools: reader });
   });
 }`],
     ...[...presets, ...mod.LOOP_RECIPES].map((r) => [`recipe_${r.id.replace(/[^a-z0-9]/gi, '_')}`, r.code(2)]),
@@ -125,15 +125,15 @@ function loop() {
     { cwd: webRoot, stdio: 'inherit' },
   )
 
-  // 3. Negative strict TypeScript cases for sandclave:loops/v1.
+  // 3. Negative strict TypeScript cases for sandclave:loops/v2.
   const negativeCases = [
-    ['neg_no_reply', 'import { loops } from "sandclave:loops/v1";\nloops.onText(msg => { session.send(msg.text); });\n'],
-    ['neg_bad_role', 'import { loops } from "sandclave:loops/v1";\nloops.turn([{ role: "unknown", content: "hi" }]);\n'],
+    ['neg_no_reply', 'import { run, turn, chat } from "sandclave:loops/v2";\nrun(msg => { session.send(msg.text); });\n'],
+    ['neg_bad_role', 'import { run, turn, chat } from "sandclave:loops/v2";\nturn([{ role: "unknown", content: "hi" }]);\n'],
     ['neg_bad_tool_set', 'tool.set(["files.unknown"]);\n'],
-    ['neg_unregistered_handler', 'import { loops } from "sandclave:loops/v1";\nloops.chat({ tools: [tool.builtin("files.read")] });\n'],
-    ['neg_wrong_option', 'import { loops } from "sandclave:loops/v1";\nloops.chat({ maxRounds: 3 });\n'],
-    ['neg_result_misuse', 'import { loops } from "sandclave:loops/v1";\nconst r = loops.turn("hi");\nconst t: string = r.text;\n'],
-    ['neg_missing_import', 'loops.chat();\n'],
+    ['neg_unregistered_handler', 'import { run, turn, chat } from "sandclave:loops/v2";\nchat({ tools: [tool.builtin("files.read")] });\n'],
+    ['neg_wrong_option', 'import { run, turn, chat } from "sandclave:loops/v2";\nchat({ maxRounds: 3 });\n'],
+    ['neg_result_misuse', 'import { run, turn, chat } from "sandclave:loops/v2";\nconst r = turn("hi");\nconst t: string = r.text;\n'],
+    ['neg_missing_import', 'chat();\n'],
   ]
   for (const [name, code] of negativeCases) {
     const negFile = path.join(tmpDir, `${name}.ts`)

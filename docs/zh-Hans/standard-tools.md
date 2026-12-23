@@ -8,14 +8,14 @@
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
 
 const reader = tool.set([
   tool.builtin("files.read", { fixed: { workspace: "app", max_bytes: 2048 } }),
 ]);
 
 function loop() {
-  loops.chat({ tools: reader, maxToolCalls: 1 });
+  run(chat({ tools: reader, maxToolCalls: 1 }));
 }
 ```
 
@@ -57,7 +57,7 @@ function loop() {
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, turn } from "sandclave:loops/v2";
 
 const reader = tool.set([
   tool.builtin("files.read", { fixed: { workspace: "app" } }),
@@ -65,11 +65,11 @@ const reader = tool.set([
 ]);
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text.startsWith("/docs ")) {
-      return loops.turn(msg.text, { tools: reader, maxToolCalls: 2 });
+      return turn(msg.text, { tools: reader, maxToolCalls: 2 });
     }
-    return loops.turn(msg.text);
+    return turn(msg.text);
   });
 }
 ```

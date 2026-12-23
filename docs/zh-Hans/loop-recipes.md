@@ -1,14 +1,14 @@
 # 循环示例
 
-当你需要自行控制流式输出、工具结果或消息投递时，可以参考以下示例。普通文本回复用 [`onText`](standard-loops.md#loopsontext) 就能处理收件箱。以 `// af-prelude-version: 2` 开头的代码块是入口文件。较短的片段按说明放入处理函数或文件中。
+当你需要自行控制流式输出、工具结果或消息投递时，可以参考以下示例。普通文本回复用 [`run`](standard-loops.md#run) 就能处理收件箱。以 `// af-prelude-version: 2` 开头的代码块是入口文件。较短的片段按说明放入处理函数或文件中。
 
 ## 自行读取收件箱
 
-每次接收一条消息，决定是否回复，再继续等待。这个示例自行控制投递，把模型调用交给 [`turn`](composable-helpers.md#loopsturn)。如果同一收件箱要处理多种事件，可以用 [`dispatch`](composable-helpers.md#loopsdispatch)。
+每次接收一条消息，决定是否回复，再继续等待。这个示例自行控制投递，把模型调用交给 [`turn`](composable-helpers.md#turn)。如果同一收件箱要处理多种事件，可以用 [`dispatch`](composable-helpers.md#dispatch)。
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { turn } from "sandclave:loops/v2";
 
 function loop() {
   while (true) {
@@ -17,7 +17,7 @@ function loop() {
       session.skip("expected_user_text");
       continue;
     }
-    const result = loops.turn(msg.text);
+    const result = turn(msg.text);
     session.send(result.ok ? result.text : "Please try again later.");
   }
 }
@@ -46,7 +46,7 @@ session.send(full);
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run } from "sandclave:loops/v2";
 
 tool.def({
   name: "sum_numbers",
@@ -62,7 +62,7 @@ tool.def({
 });
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     const available = tools.list().filter(t => t.function.name === "sum_numbers");
     const messages: ChatMessage[] = [{ role: "user", content: msg.text }];
     for (let round = 0; round < 4; round++) {
@@ -351,12 +351,14 @@ for (const scope of store.scopes("dialogue")) {
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, assistant } from "sandclave:loops/v2";
+
+const answer = assistant();
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     try {
-      return loops.respond(msg);
+      return answer(msg);
     } catch {
       return "I couldn't access the conversation. Please try again later.";
     }
@@ -364,7 +366,7 @@ function loop() {
 }
 ```
 
-无工具的模型请求可以用 [`retry`](composable-helpers.md#loopsretry)。其他可重复的读取操作也要限制重试次数，避免服务故障长时间阻塞会话。
+无工具的模型请求可以用 [`retry`](composable-helpers.md#retry)。其他可重复的读取操作也要限制重试次数，避免服务故障长时间阻塞会话。
 
 ### 带退避的重试
 
@@ -391,33 +393,33 @@ function withRetry(fn: () => unknown, attempts: number): [boolean, unknown] {
 
 ## 提示词组装与 Token 预算
 
-要组合指令、最近的对话和当前问题，通常用 [`loops.context`](composable-helpers.md#loopscontext) 就够了。如果要给当前消息附上文件，可以自己构造 `ChatMessage[]`。本示例需要 `llm.chat`、`memory` 和支持相应媒体类型的模型。
+要组合指令、最近的对话和当前问题，通常用 [`context`](composable-helpers.md#context) 就够了。如果要给当前消息附上文件，可以自己构造 `ChatMessage[]`。本示例需要 `llm.chat`、`memory` 和支持相应媒体类型的模型。
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, history, turn, remember } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     const info = agent.info();
     const messages: ChatMessage[] = [];
     if (info.instructions) messages.push({ role: "system", content: info.instructions });
-    messages.push(...loops.history(msg, 6));
+    messages.push(...history(msg, 6));
     messages.push({
       role: "user",
       parts: [{ type: "text", text: msg.text }, ...(msg.attachments ?? [])],
     });
-    const answer = loops.turn(token_budget(messages, info.history_budget));
-    if (answer.ok) loops.remember(msg, answer.text);
+    const answer = turn(token_budget(messages, info.history_budget));
+    if (answer.ok) remember(msg, answer.text);
     return answer;
   });
 }
 ```
 
-`onText` 只处理非空文本，发送附件时请同时提出问题。当前请求带有[媒体片段](types-reference.md#mediapart)，历史记录中只保存问答文本。要接收不带文字的附件，请[自行读取收件箱](#read-the-inbox-yourself)。
+`run` 只处理非空文本，发送附件时请同时提出问题。当前请求带有[媒体片段](types-reference.md#mediapart)，历史记录中只保存问答文本。要接收不带文字的附件，请[自行读取收件箱](#read-the-inbox-yourself)。
 
 ### 预算会保留哪些内容
 
 - `agent.info().instructions` 已包含用户级指令。`token_budget` 根据字符数估计用量，保留系统消息和最新输入，裁剪较早的历史。
 - 把助手的工具调用、对应结果和服务商返回的思考块放在一起。预算会整组保留或丢弃，最新一组可能超出预算。缺少调用 ID 或结果时，需修正原始消息。
-- 在源头限制工具输出。过大的结果会挤掉较早的消息。[`loops.turn`](loops-reference.md#chat-and-turn-options) 还会单独限制字节数。排查模型用量时也要查看 `usage.reasoning`。
+- 在源头限制工具输出。过大的结果会挤掉较早的消息。[`turn`](loops-reference.md#chat-and-turn-options) 还会单独限制字节数。排查模型用量时也要查看 `usage.reasoning`。

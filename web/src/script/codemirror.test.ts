@@ -89,10 +89,10 @@ describe('codemirror script support', () => {
     expect(shellText).toContain('context: loop')
   })
 
-  it('completes onText through the named standard loops import', () => {
-    const doc = '// af-prelude-version: 2\nimport { loops as behavior } from "sandclave:loops/v1"\nbehavior.onT'
+  it('completes run with an alias through the named standard loops import', () => {
+    const doc = '// af-prelude-version: 2\nimport { run as receive } from "sandclave:loops/v2"\nrece'
     const source = scriptSources({ preludeVersion: 2, capabilities: null, requireLoop: false })
     expect(source.completions({ state: EditorState.create({ doc }), pos: doc.length, explicit: true } as never)
-      ?.options.map((item) => item.label)).toContain('onText')
+      ?.options.map((item) => item.label)).toContain('receive')
   })
 })

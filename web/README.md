@@ -93,8 +93,8 @@ switcher live in the connection pill in the command bar.
   and **Topology** views for managing agents and spawn profiles (project filter,
   capabilities, persisted/runtime-only & live-session badges, standard assistant
   and group chatbot starter templates, chat, Builder, and delete), guided
-  `sandclave:loops/v1` composition (diff preview, undoable edits, expand to
-  `loops.turn`, preset member checkboxes in **Standard tools**, entry-targeted
+  `sandclave:loops/v2` composition (diff preview, undoable edits, callable
+  behaviors, preset member checkboxes in **Standard tools**, entry-targeted
   **Recipes**), zero-write **Test draft** (`Unasserted` badge and model /
   instructions source chips), `QuickOpen` symbol jump, multi-file TypeScript
   loops, shared packages, Orchestrator+Worker scaffolding, docked Run/Docs

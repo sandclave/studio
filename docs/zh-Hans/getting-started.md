@@ -12,11 +12,11 @@
 
 ### 在本地运行 Shell 命令
 
-新建工作区中的 `assistant` 已绑定 `studio` 方案并启用 `shell.exec`。选择支持工具调用的模型后，可在调试台要求助手运行 `uname -s`。自行编写循环时，可在消息处理函数中使用以下代码。
+新建工作区中的 `assistant` 已绑定 `studio` 方案并启用 `shell.exec`。选择支持工具调用的模型后，可在调试台要求助手运行 `uname -s`。自行编写循环时，可在 `run` 文本处理函数中使用以下代码。
 
 ```ts
 const check = shell.run("uname -s && wget -qO- https://example.com | head -c 120", { timeout: 15 });
-session.send(check.stdout || check.stderr);
+return check.stdout || check.stderr || "No output.";
 ```
 
 预期返回 `Linux` 和网页开头的内容。命令使用 `workspace` 项目，每次作业都会启动新的 Alpine 沙箱。不要把用户输入拼接到命令中。文件变更和超时处理见 [Shell 作业与文件](shell-jobs.md)。

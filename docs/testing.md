@@ -35,6 +35,8 @@ Choose a [built-in behavior](built-in-loops.md) and open **Mock scenario**. Stud
 | Scheduled agent and Monitor | `type: timer` fires immediately. Check the state writes. With a destination set, Monitor should record one mock notification across two identical results. |
 | Event handler | A `shell.result` event changes the next text reply without starting a shell. |
 
+To target different timers in one scenario, see the [named schedules example](standard-loops.md#schedule).
+
 Use `expect_ops_exact` to catch unexpected calls, including extra model passes. Use `expect_ops` when only the relative order matters.
 
 ## Edit the draft
@@ -45,17 +47,17 @@ In **Projects → Agents**, open the loop file for `assistant`. In the editor, r
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text === "/help") return "Send text to echo it.";
     return "echo: " + msg.text;
   });
 }
 ```
 
-`onText` sends the string you return. The early return keeps `/help` out of the echo path. Check both messages together to catch a missing reply or an extra send.
+`run` sends the string you return. The early return keeps `/help` out of the echo path. Check both messages together to catch a missing reply or an extra send.
 
 ## Check two turns
 

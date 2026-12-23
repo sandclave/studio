@@ -1,6 +1,6 @@
 # 操作
 
-按方法名搜索，例如 `files.read`。每个条目都提供签名、所需权限和示例。让模型选择工具时，请看[标准工具](standard-tools.md)。要完成一次问答，请看 [`loops.turn`](composable-helpers.md#loopsturn)。
+按方法名搜索，例如 `files.read`。每个条目都提供签名、所需权限和示例。让模型选择工具时，请看[标准工具](standard-tools.md)。要完成一次问答，请看 [`turn`](composable-helpers.md#turn)。
 
 | 任务 | 常用调用 |
 | --- | --- |

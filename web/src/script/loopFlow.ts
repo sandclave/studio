@@ -2,7 +2,7 @@ import { loopCapabilities } from './loopMethods'
 import { typescriptLanguage } from '@codemirror/lang-javascript'
 import type { SyntaxNode } from '@lezer/common'
 import { lookup } from './api'
-import { parseImports } from './project'
+import { loopBindingsFromSource } from './project'
 
 export type FlowNodeKind = 'entry' | 'decision' | 'op' | 'helper' | 'catch' | 'exit'
 export type FlowEdgeKind = 'next' | 'true' | 'false' | 'case' | 'loop' | 'catch'
@@ -95,7 +95,9 @@ interface ParsedFile {
   src: string
   lines: number[]
   root: SyntaxNode
-  loopBindings: Set<string>
+  loopBindings: Map<string, string>
+  behaviors: Map<string, string>
+  initializers: Map<string, SyntaxNode>
 }
 
 interface ExtractedCall {
@@ -104,7 +106,7 @@ interface ExtractedCall {
   capability?: string
   target?: string
   helper?: IndexedFunction
-  textHandler?: SyntaxNode
+  handlers?: { event: string; body: SyntaxNode }[]
   callText: string
   line: number
 }
@@ -233,6 +235,80 @@ function isNestedFunction(name: string): boolean {
   return name === 'FunctionDeclaration' || name === 'FunctionExpression' || name === 'ArrowFunction'
 }
 
+const behaviorFactories = new Set(['assistant', 'chat', 'agent', 'researcher', 'supervisor', 'reviewer', 'router', 'monitor'])
+
+function helperOp(method?: string): string | undefined {
+  if (!method) return
+  if (method === 'run') return 'session.inbox'
+  if (method === 'dispatch') return 'dispatch'
+  if (method === 'skip') return 'session.skip'
+  if (method === 'delegate') return 'agent.request'
+  if (method === 'router') return 'router'
+  if (method === 'schedule') return 'schedule'
+  if (method === 'monitor') return 'search.web'
+  if (loopCapabilities(method).includes('llm.chat')) return 'llm.chat'
+}
+
+// A factory declaration is inert. Trace the behavior when passed to run or
+// called in a handler so the graph puts the model after the inbox.
+function behaviorBindings(root: SyntaxNode, src: string, imports: ReadonlyMap<string, string>) {
+  const behaviors = new Map<string, string>()
+  const initializers = new Map<string, SyntaxNode>()
+  root.toTree().iterate({ enter(n) {
+    if (n.name !== 'VariableDeclaration') return
+    const decl = n.node
+    const variable = decl.getChild('VariableDefinition')
+    const value = decl.getChild('Equals')?.nextSibling
+    if (!variable || !value || !decl.getChild('const')) return
+    const name = src.slice(variable.from, variable.to)
+    initializers.set(name, value)
+    const callee = value.name === 'CallExpression' ? value.getChild('VariableName') : null
+    const method = callee && imports.get(src.slice(callee.from, callee.to))
+    if (method && behaviorFactories.has(method)) behaviors.set(name, method)
+  } })
+  return { behaviors, initializers }
+}
+
+function argumentsOf(call: SyntaxNode): SyntaxNode[] {
+  const args = call.getChild('ArgList')
+  return args ? directChildren(args).filter(c => !['(', ')', ',', 'LineComment', 'BlockComment'].includes(c.name)) : []
+}
+
+function handlerBranches(arg: SyntaxNode, pf: ParsedFile, setup: ExtractedCall[]): NonNullable<ExtractedCall['handlers']> {
+  const text = (v: SyntaxNode) => pf.src.slice(v.from, v.to)
+  const initial = (v: SyntaxNode) => v.name === 'VariableName' ? pf.initializers.get(text(v)) ?? v : v
+  const unwrap = (v: SyntaxNode) => isNestedFunction(v.name) && v.lastChild ? v.lastChild : v
+  const obj = initial(arg)
+  if (obj.name !== 'ObjectExpression') return [{ event: 'text', body: unwrap(arg) }]
+  const handlers: NonNullable<ExtractedCall['handlers']> = []
+  for (const prop of obj.getChildren('Property')) {
+    const key = prop.firstChild
+    const value = prop.lastChild
+    if (!key || !value) continue
+    const event = unquote(text(key)) || text(key)
+    if (event !== 'timer') {
+      handlers.push({ event, body: unwrap(value) })
+      continue
+    }
+    // schedule() registers once before run(). Only its callback runs on each tick.
+    const timer = initial(value)
+    const timers = timer.name === 'ArrayExpression'
+      ? directChildren(timer).filter(c => c.name === 'CallExpression' || c.name === 'VariableName') : [value]
+    for (const item of timers) {
+      const call = initial(item)
+      if (call.name === 'CallExpression' && call.firstChild && pf.loopBindings.get(text(call.firstChild)) === 'schedule') {
+        const [id, , handler] = argumentsOf(call)
+        if (item === call) setup.push({
+          kind: 'op', op: 'schedule', target: id && unquote(text(id)), capability: 'scheduler',
+          callText: text(call), line: lineAt(pf.lines, call.from),
+        })
+        if (handler) handlers.push({ event, body: unwrap(handler) })
+      } else handlers.push({ event, body: unwrap(item) })
+    }
+  }
+  return handlers
+}
+
 function scanCallsForIndex(node: SyntaxNode, src: string, directOps: Set<string>, directCalls: Set<string>) {
   const visit = (cur: SyntaxNode, isRoot: boolean) => {
     if (!isRoot && isNestedFunction(cur.name)) {
@@ -271,6 +347,10 @@ function indexFunctions(parsedFiles: ParsedFile[]): Map<string, IndexedFunction>
     const directOps = new Set<string>()
     const directCalls = new Set<string>()
     scanCallsForIndex(body, file.src, directOps, directCalls)
+    for (const name of directCalls) {
+      const op = helperOp(file.loopBindings.get(name) ?? file.behaviors.get(name))
+      if (op) directOps.add(op)
+    }
     fnMap.set(name, {
       name,
       file: file.file,
@@ -386,14 +466,9 @@ export function extractLoopFlow(
   const parsedFiles: ParsedFile[] = names.map((file) => {
     const src = files[file] ?? ''
     const tree = typescriptLanguage.parser.parse(src)
-    const loopBindings = new Set<string>()
-    for (const imp of parseImports(src)) {
-      if (imp.spec !== 'sandclave:loops/v1' || imp.isTypeOnly) continue
-      for (const b of imp.bindings) {
-        if (!b.isType && b.kind === 'named' && b.orig === 'loops') loopBindings.add(b.local)
-      }
-    }
-    return { file, src, lines: buildLineStarts(src), root: tree.topNode, loopBindings }
+    const loopBindings = loopBindingsFromSource(src)
+    const root = tree.topNode
+    return { file, src, lines: buildLineStarts(src), root, loopBindings, ...behaviorBindings(root, src, loopBindings) }
   })
   const pfByFile = new Map(parsedFiles.map((pf) => [pf.file, pf]))
   const fnIndex = indexFunctions(parsedFiles)
@@ -464,6 +539,21 @@ export function extractLoopFlow(
     const out: ExtractedCall[] = []
     const walk = (cur: SyntaxNode, isRoot: boolean) => {
       if (!isRoot && isNestedFunction(cur.name)) return
+      if (cur.name === 'CallExpression' && cur.firstChild?.name === 'VariableName') {
+        const method = pf.loopBindings.get(pf.src.slice(cur.firstChild.from, cur.firstChild.to))
+        if (method === 'run' || method === 'dispatch') {
+          const args = argumentsOf(cur)
+          if (method === 'dispatch' && args.length > 1) walk(args[0], false)
+          const lastArg = args.at(-1)
+          if (lastArg) {
+            out.push({
+              kind: 'op', op: helperOp(method), target: method, line: lineAt(pf.lines, cur.from),
+              handlers: handlerBranches(lastArg, pf, out), callText: pf.src.slice(cur.from, cur.to),
+            })
+          }
+          return
+        }
+      }
       let ch = cur.firstChild
       while (ch) {
         walk(ch, false)
@@ -479,21 +569,6 @@ export function extractLoopFlow(
       if (callee.name === 'MemberExpression') {
         const path = memberPath(callee, pf.src)
         if (!path) return
-        const [lRoot, lMethod, extra] = path.split('.')
-        if (!extra && pf.loopBindings.has(lRoot) && ['chat', 'turn', 'onText', 'assistant', 'agent', 'respond', 'execute', 'plan', 'review', 'evaluate', 'retry', 'events', 'router', 'worker', 'schedule'].includes(lMethod)) {
-          const handler = lMethod === 'onText' && argList
-            ? argList.getChild('ArrowFunction') ?? argList.getChild('FunctionExpression') : null
-          out.push({
-            kind: 'op',
-            textHandler: handler?.lastChild ?? undefined,
-            op: ['turn', 'respond', 'execute', 'plan', 'review', 'evaluate', 'retry'].includes(lMethod) ? 'llm.chat' : 'session.inbox',
-            capability: loopCapabilities(lMethod)[0],
-            target: lMethod === 'chat' ? 'Chat' : lMethod === 'turn' ? 'Turn' : lMethod,
-            callText: pf.src.slice(cur.from, cur.to),
-            line,
-          })
-          return
-        }
         const entry = lookup(path)
         if (!entry || entry.kind !== 'function') return
         if (!inCatch && NOISE_OPS.has(path)) return
@@ -507,6 +582,15 @@ export function extractLoopFlow(
         })
       } else if (callee.name === 'VariableName') {
         const fnName = pf.src.slice(callee.from, callee.to)
+        const method = pf.behaviors.get(fnName) ?? pf.loopBindings.get(fnName)
+        if (method && behaviorFactories.has(method) && cur.parent?.name === 'VariableDeclaration' && !pf.behaviors.has(fnName)) return
+        const op = helperOp(method)
+        if (method && op) {
+          const first = argumentsOf(cur)[0]
+          const target = method === 'schedule' && first ? unquote(pf.src.slice(first.from, first.to)) : method
+          out.push({ kind: 'op', op, capability: method === 'schedule' ? 'scheduler' : loopCapabilities(method)[0], target, line, callText: pf.src.slice(cur.from, cur.to) })
+          return
+        }
         const fn = fnIndex.get(fnName)
         if (fn && fn.effectful) {
           out.push({
@@ -566,8 +650,9 @@ export function extractLoopFlow(
             return
           }
         } else if (callee?.name === 'VariableName') {
-          const fn = fnIndex.get(pf.src.slice(callee.from, callee.to))
-          if (fn?.effectful) {
+          const name = pf.src.slice(callee.from, callee.to)
+          const fn = fnIndex.get(name)
+          if (fn?.effectful || helperOp(pf.loopBindings.get(name) ?? pf.behaviors.get(name))) {
             sig = true
             return
           }
@@ -586,8 +671,8 @@ export function extractLoopFlow(
   const emitCall = (call: ExtractedCall, pf: ParsedFile, incoming: PendingEdge[]): PendingEdge[] => {
     if (call.kind === 'op' && call.op) {
       const isInbox = call.op === 'session.inbox'
-      const label = isInbox
-        ? call.target && call.target !== 'Chat' ? 'loops.' + call.target + '()' : 'session.inbox()'
+      const label = call.handlers
+        ? `${call.target}()`
         : call.target
           ? `${call.op}(${truncate(call.target, 14)})`
           : `${call.op}()`
@@ -605,34 +690,51 @@ export function extractLoopFlow(
       })
       if (!created) return incoming
       connect(incoming, created.id)
-      if (call.textHandler) {
-        // The handler's returns feed the wrapper's single send. An early
-        // command return bypasses later model calls, just as it does in the VM.
-        const savedReturns = helperReturnExits
-        helperReturnExits = []
-        expandDepth++
-        const start: PendingEdge[] = [{ from: created.id, kind: 'next' }]
-        if (call.textHandler.name === 'Block') {
-          walkStatement(call.textHandler, pf, start)
-        } else {
+      if (call.handlers) {
+        const continuations: PendingEdge[] = []
+        for (const { event, body } of call.handlers) {
+          const savedReturns = helperReturnExits
+          helperReturnExits = []
+          expandDepth++
+          const start: PendingEdge[] = [{ from: created.id, kind: 'next', label: event }]
           let exits = start
-          for (const c of collectExprCalls(call.textHandler, pf)) exits = emitCall(c, pf, exits)
-          helperReturnExits = exits
-        }
-        const replies = helperReturnExits
-        helperReturnExits = savedReturns
-        expandDepth--
-        if (replies.length) {
-          const send = addFlowNode({
-            kind: 'op', label: 'session.send()', subtitle: 'loops.onText',
-            file: pf.file, line: call.line, op: 'session.send', ops: ['session.send'],
-          })
-          if (send) {
-            connect(replies, send.id)
-            connect([{ from: send.id, kind: 'loop', label: 'next turn' }], created.id)
+          if (body.name === 'Block') {
+            exits = walkStatement(body, pf, start) ?? []
+          } else if (body.name === 'VariableName' || body.name === 'PropertyDefinition') {
+            const name = pf.src.slice(body.from, body.to)
+            const method = pf.behaviors.get(name)
+            const op = helperOp(method)
+            const helper = fnIndex.get(name)
+            if (op || helper) {
+              exits = emitCall({
+                kind: op ? 'op' : 'helper', op, target: method, helper, line: call.line, callText: name,
+                capability: method ? loopCapabilities(method)[0] : undefined,
+              }, pf, start)
+            }
+          } else {
+            for (const c of collectExprCalls(body, pf)) exits = emitCall(c, pf, exits)
           }
+          exits.push(...helperReturnExits)
+          helperReturnExits = savedReturns
+          expandDepth--
+          const delivery = event === 'text' ? 'session.send' : event === 'request' ? 'agent.reply' : null
+          const skipped = (edge: PendingEdge) => nodes.find(n => n.id === edge.from)?.op === 'session.skip'
+          const replies = exits.filter(edge => !skipped(edge))
+          if (delivery && replies.length) {
+            const send = addFlowNode({
+              kind: 'op', label: delivery + '()', subtitle: call.target!,
+              file: pf.file, line: call.line, op: delivery, ops: [delivery],
+            })
+            if (send) {
+              connect(replies, send.id)
+              exits = [...exits.filter(skipped), { from: send.id, kind: 'next' }]
+            }
+          }
+          if (isInbox) {
+            connect(exits.map(edge => ({ from: edge.from, kind: 'loop', label: 'next turn' })), created.id)
+          } else continuations.push(...exits)
         }
-        return []
+        return continuations
       }
       if (isInbox && loopStack.length > 0) {
         const frame = loopStack[loopStack.length - 1]

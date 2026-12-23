@@ -35,6 +35,8 @@ expect_ops: [llm.chat]
 | 定时智能体和监控助手 | `type: timer` 立即触发。检查状态写入。填写通知目标后，两次相同搜索结果应只记录一次模拟通知。 |
 | 事件处理器 | `shell.result` 事件改变下一次文本回复，测试过程无需启动 Shell。 |
 
+要在同一个模拟场景里触发多个定时器，参见[命名定时器示例](standard-loops.md#schedule)。
+
 使用 `expect_ops_exact` 检查额外调用，例如多余的模型调用。只关心相对顺序时用 `expect_ops`。
 
 ## 编辑草稿
@@ -45,17 +47,17 @@ expect_ops: [llm.chat]
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text === "/help") return "Send text to echo it.";
     return "echo: " + msg.text;
   });
 }
 ```
 
-`onText` 负责发送返回的字符串。提前返回让 `/help` 跳过回显分支。把两条消息放在一起测试，就能发现漏发或重复发送的问题。
+`run` 负责发送返回的字符串。提前返回让 `/help` 跳过回显分支。把两条消息放在一起测试，就能发现漏发或重复发送的问题。
 
 ## 验证两轮对话
 

@@ -1,41 +1,28 @@
 # Standard loops
 
-Call one standard loop from `loop()`. It waits for messages and handles each one. To customize a single reply, call a [helper](composable-helpers.md#loopsturn) inside [`onText`](#loopsontext). Each example is a complete file. Choose one per session.
+Build a behavior once, then call it for any message you choose. `run` is the only function in `sandclave:loops/v2` that waits for new messages. A behavior returns control to you after each call. Use one complete example at a time in **Loop**.
 
-## Conversation
+## Receiving messages
 
-### `loops.chat`
+### `run`
 
-Answer each question independently. The model sees your agent’s instructions and the latest user text. A live reply needs a model and `llm.chat`.
-
-```ts
-// af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
-
-function loop() {
-  loops.chat();
-}
-```
-
-**Add a command.** For ordinary text, `loops.chat()` does the same work as `loops.onText(msg => loops.turn(msg.text))`. Open up that one line to handle a command locally.
-
-### `loops.onText`
-
-Return a string for a fixed reply or a [`turn` result](composable-helpers.md#loopsturn) for a model answer. `onText` waits for nonblank user text and sends your return value once. Leave `session.send` out of this handler.
+Pass a text handler to receive nonblank user messages. Return a nonblank string, a [turn result](loops-reference.md#turn-failures) or an explicit [skip](#skip). `run` sends the reply once. If you call `session.send` in the same handler you can send two replies.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat } from "sandclave:loops/v2";
+
+const answer = chat();
 
 function loop() {
-  loops.onText(msg => {
-    if (msg.text === "/ping") return "pong";
-    return loops.turn(msg.text);
+  run(msg => {
+    if (msg.text.trim() === "/ping") return "pong";
+    return answer(msg);
   });
 }
 ```
 
-Try this in **Mock scenario → Test draft**. The first message takes the local branch. Only the second needs the model.
+Try this in **Mock scenario → Test draft**. Only the second message calls the model.
 
 ```yaml
 messages:
@@ -47,211 +34,227 @@ expect: [pong, Welcome!]
 expect_ops_exact: [llm.chat]
 ```
 
-### `loops.assistant`
-
-`loops.assistant(options?)` reads recent dialogue and saves successful exchanges before sending the reply. Set `history` to 1–100 turns, default 20. The history token budget may shorten the context. Grant `llm.chat` and `memory` and configure a [dialogue store](memory.md).
+For multiple event types, use one object. Return an object from `request` to reply to the caller using the request ID. The other event callbacks own their effects. An unhandled event goes to `fallback`, or is skipped. For an existing inbox, [`dispatch`](composable-helpers.md#dispatch) handles one message with the same rules.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
-
-const reader = tool.set([
-  tool.builtin("files.read", { fixed: { workspace: "app", max_bytes: 2048 } }),
-]);
+import { run } from "sandclave:loops/v2";
 
 function loop() {
-  loops.assistant({ history: 6, tools: reader, maxToolCalls: 1 });
+  run({
+    shellResult(msg) {
+      session.state.set("lastJob", msg.payload.state);
+    },
+    text: () => session.state.get<string>("lastJob") ?? "No job yet.",
+    request: msg => ({ text: String(msg.payload.text ?? "").toUpperCase() }),
+  });
 }
 ```
 
-This assistant can answer “What does README.md say?” and then “Summarize that in one sentence.” Grant `tools` and `files` for the `app` workspace, and allow `files_read` in restricted skills. The follow-up sees the previous answer. A request for fresh file contents needs another read.
+This needs `session.state`. Test it with a [mock request or shell result](testing.md#test-a-behavior-preset). To call this agent from another one, see [`delegate`](composable-helpers.md#delegate).
 
-**Keep commands out of history.** Use [`respond(msg, options)`](composable-helpers.md#loopsrespond) in the fallback branch. Pass the whole message so the helper can find the right history. For a standalone question use `turn(msg.text)` instead.
+### `skip`
+
+Return `skip(reason)` from a text handler to stay silent. The function creates a value. The runner performs the skip when it receives that value. With manual delivery, use `session.skip(reason)` directly.
+
+```ts
+// af-prelude-version: 2
+import { run, skip, chat } from "sandclave:loops/v2";
+
+const answer = chat();
+
+function loop() {
+  run(msg => msg.text.startsWith("/ask ") ? answer(msg) : skip("unaddressed"));
+}
+```
+
+## Answering questions
+
+### `chat`
+
+`chat()` creates a stateless function. It uses [`turn`](composable-helpers.md#turn) with the agent’s instructions and the latest question. Pass it straight to [`run`](#run) or call it as `answer(msg)` in your own handler.
+
+```ts
+// af-prelude-version: 2
+import { run, chat } from "sandclave:loops/v2";
+
+function loop() {
+  run(chat());
+}
+```
+
+### `assistant`
+
+`assistant()` adds [scoped history](memory.md). Grant `llm.chat` and `memory` and configure a dialogue store. Set `history` to 1–100 recent turns, default 20. The optional `context` callback receives the instructions, history and question before the token budget is applied. `transform` edits a successful answer before it is stored and returned.
+
+```ts
+// af-prelude-version: 2
+import { run, assistant } from "sandclave:loops/v2";
+
+const answer = assistant({
+  history: 6,
+  context(msg, messages) {
+    if (!msg.text.startsWith("/brief ")) return messages;
+    return [{ role: "system", content: "Use two sentences." }, ...messages];
+  },
+  transform(_msg, text) {
+    return text.trim();
+  },
+});
+
+function loop() {
+  run(msg => {
+    if (msg.text === "/help") return "Try /brief followed by a question.";
+    return answer(msg);
+  });
+}
+```
+
+A command that returns early bypasses history. By default the assistant saves the successful exchange before delivery, so a failed send may still leave a record. Set `remember: false` to keep reads and take over writes with [`remember`](composable-helpers.md#remember). See [manual delivery](loops.md#adapt-the-same-loop).
 
 ## Choose tools for a loop
 
-Register a built-in at the top of the file. `tool.set` returns the model-facing names, so the same `reader` works on both sides of this table. Keep `maxToolCalls` on the call that gets the tools.
+`chat`, `assistant` and `agent` accept a tool list and a configured model name. Either can be a function of the current message. Register tools once, then select them per message. Replace the model names below with your own. Each choice still requires the appropriate grants.
 
-| Inbox loop | Single exchange | When the model sees tools |
-| --- | --- | --- |
-| [`loops.chat`](standard-loops.md#loopschat) | [`loops.turn`](composable-helpers.md#loopsturn) | Each new question, without history |
-| [`loops.assistant`](standard-loops.md#loopsassistant) | [`loops.respond`](composable-helpers.md#loopsrespond) | Each question with recent dialogue. Only the successful text pair is saved. |
-| [`loops.agent`](standard-loops.md#loopsagent) | [`loops.execute`](composable-helpers.md#loopsexecute) | Execution only. Planning stays tool-free. |
+```ts
+// af-prelude-version: 2
+import { run, chat } from "sandclave:loops/v2";
 
-Omit `tools` or pass `[]` to skip discovery. When tools are enabled, the defaults allow three rounds and eight calls **in total** per exchange. A final model call can still produce the answer. [Test the file reader](built-in-loops.md#read-a-file-with-a-built-in-tool), [select tools per message](composable-helpers.md#filter-tools-per-message) or [check the limits](loops-reference.md#chat-and-turn-options).
+const reader = tool.set(["files.read"]);
+const answer = chat({
+  tools: msg => msg.text.startsWith("/docs ") ? reader : [],
+  model: msg => msg.text.startsWith("/docs ") ? "reader" : "default",
+  maxToolCalls: 1,
+});
+
+function loop() {
+  run(answer);
+}
+```
+
+See [a tested file reader](built-in-loops.md#read-a-file-with-a-built-in-tool), [per-message filtering](composable-helpers.md#filter-tools-per-message) and [tool limits](loops-reference.md#chat-and-turn-options).
 
 ## Tasks and research
 
-### `loops.agent`
+### `agent`
 
-`loops.agent(options?)` asks the model to plan each goal without tools, then runs one bounded exchange to execute the plan. A failed plan stops execution. Budget for at least two model calls on success. Only the execution step receives the selected tools.
+The task behavior first makes a tool-free [plan](composable-helpers.md#plan), then runs one bounded exchange with the selected tools. A failed plan stops execution. Import it as `agent as taskAgent` if you also need the global `agent.info()`.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, agent } from "sandclave:loops/v2";
 
 function loop() {
-  loops.agent();
+  run(agent());
 }
 ```
 
-For a plan the user can inspect without taking action, return [`loops.plan`](composable-helpers.md#loopsplan) from a text handler.
+### `researcher`
 
-To run the task only for selected messages, return [`execute(msg.text, options)`](composable-helpers.md#loopsexecute) from `onText`.
-
-### `loops.reviewer`
-
-`loops.reviewer({ criteria, iterations? })` generates an initial answer and revises it against nonblank criteria. Each pass costs one more `llm.chat` call. Choose 1–3 passes, default 1. A failed step stops the chain.
+Search the web and answer from the returned titles, HTTP(S) links and snippets. Choose 1–10 results with `count`, default 5. If there are no usable sources, the behavior skips the model call. The behavior appends missing links to the answer. Configure a search provider and grant `net.search` and `llm.chat`. Verify the sources yourself.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, chat, researcher } from "sandclave:loops/v2";
+
+const answer = chat();
+const research = researcher({ count: 3 });
 
 function loop() {
-  loops.reviewer({ criteria: "Keep the release note under 40 words.", iterations: 2 });
-}
-```
-
-Already have a draft? Pass it directly to [`loops.review`](composable-helpers.md#loopsreview) to skip the initial generation.
-
-For a sequence you design yourself, use the [`workflow` helper](composable-helpers.md#loopsworkflow). Studio’s **Workflow** preset combines it with `onText`.
-
-### `loops.researcher`
-
-`loops.researcher({ count })` searches the web for the user’s text. The options object is optional. Request 1–10 results, default 5. Configure search and a model, then grant `net.search` and `llm.chat`.
-
-```ts
-// af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
-
-function loop() {
-  loops.researcher({ count: 3 });
-}
-```
-
-The model sees titles, HTTP(S) links and snippets. Empty results skip the model call. The loop appends retrieved links missing from the answer. Open the sources to verify important claims.
-
-## Working with other agents
-
-### `loops.router`
-
-`loops.router({ routes, fallback, select?, timeoutSeconds? })` matches the first word exactly, including the slash. A custom `select(msg)` can return a different key. Map keys to local functions or fixed addresses. A remote worker receives the full text, including the command.
-
-```ts
-// af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
-
-function loop() {
-  loops.router({
-    routes: { "/ask": "agent:worker" },
-    fallback: () => "Try /ask followed by a question.",
-    timeoutSeconds: 10,
+  run(msg => {
+    if (msg.text.startsWith("/research ")) {
+      const question = msg.text.slice(10).trim();
+      return question ? research({ ...msg, text: question }) : "Please add a question.";
+    }
+    return answer(msg);
   });
 }
 ```
 
-For live use, give the router `agent.request` and set `can_contact: [worker]`. Keep destinations in trusted code or configuration. Contact and timeout errors propagate. Use [`loops.route`](composable-helpers.md#loopsroute) inside a handler to catch them.
+### `reviewer`
 
-### `loops.worker`
-
-`loops.worker(handler)` responds only to agent requests with a request ID. The runtime correlates the returned object with the request. Save this example as an agent named `worker` to pair it with the router above.
+Generate a draft and revise it against nonblank criteria. Choose 1–3 passes, default 1. Each adds a model call. A failed step stops the chain. If you already have a draft, use [`review`](composable-helpers.md#review). For a custom sequence, see the [workflow helper](composable-helpers.md#workflow).
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, reviewer } from "sandclave:loops/v2";
 
 function loop() {
-  loops.worker(request => {
-    const input = request.payload.text;
-    const text = typeof input === "string" ? input.trim().replace(/^\/ask(?:\s+|$)/, "") : "";
-    return { text: text ? text.toUpperCase() : "Expected text." };
-  });
+  run(reviewer({ criteria: "Keep the dates.", iterations: 2 }));
 }
 ```
 
-Send `/ask hello` to the router and expect `HELLO`. To test the worker alone, use `type: request` in a [mock scenario](testing.md#test-a-behavior-preset). Ordinary chat messages are skipped.
+## Routing and delegation
 
-Call this worker from your own code with [`delegate`](composable-helpers.md#loopsdelegate). The caller needs permission to contact it.
+### `router`
 
-### `loops.supervisor`
-
-`loops.supervisor({ workers, timeoutSeconds? })` sends the same text to 1–8 distinct `agent:name` addresses in order. Each worker has 1–60 seconds to respond, default 10. A model combines the replies. Grant `agent.request` and `llm.chat` and allow both names in `can_contact`.
+Match the first word exactly, including the slash, or use `select(msg)` to choose the route. Map each key to a local handler or a fixed contact. The remote worker receives the full text, including the command. Contact errors and timeouts throw. Grant `agent.request` and set `can_contact: [worker]` for this example.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, router } from "sandclave:loops/v2";
+
+const route = router({
+  routes: { "/ask": "agent:worker", "/status": () => "Ready." },
+  fallback: () => "Try /ask followed by a question.",
+  timeoutSeconds: 10,
+});
 
 function loop() {
-  loops.supervisor({ workers: ["agent:writer", "agent:editor"], timeoutSeconds: 10 });
+  run(route);
 }
 ```
 
-Both workers must return nonblank `text`. An exception, `ok: false` or missing text stops further requests and skips synthesis. Earlier workers may already have acted.
+### `supervisor`
 
-To keep partial replies, [catch errors for each worker](composable-helpers.md#loopsbatch) and decide how to combine the answers.
-
-## Handle several kinds of events
-
-### `loops.events`
-
-`loops.events(handlers)` handles several event types in one session. Return text or a turn result from `text` and a payload object from `request`. The `timer`, `cron`, `boot`, `shellResult` and `fallback` callbacks handle their own side effects. An event without a matching handler or fallback is skipped.
+Contact 1–8 distinct `agent:name` workers in order, then ask the model to combine their replies. `timeoutSeconds` is per worker, 1–60 seconds, default 10. Grant `agent.request`, allow the contacts and configure `llm.chat`. An exception, `ok: false` or missing text stops the chain. Earlier workers may already have acted. To keep partial results, [handle errors separately](composable-helpers.md#batch).
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, supervisor } from "sandclave:loops/v2";
 
 function loop() {
-  loops.events({
-    shellResult: msg => {
-      session.state.set("lastJob", String(msg.payload?.state ?? "unknown"));
-    },
-    text: () => session.state.get<string>("lastJob") ?? "No job yet.",
-  });
+  run(supervisor({ workers: ["agent:writer", "agent:editor"] }));
 }
 ```
-
-This example needs `session.state`. A `shell.result` event updates the answer to the next text message. The handler itself starts no jobs.
-
-Already reading `session.inbox()` yourself? Pass one message and the same handlers to [`dispatch`](composable-helpers.md#loopsdispatch).
 
 ## Timers and monitoring
 
-Both loops need `scheduler`, `session.state` and a running session. Choose **Config → Daemon (persistent)** for unattended work. Each uses the same timer slot in session state. For multiple timers in one session, register them directly and handle timer IDs in `loops.events`.
+### `schedule`
 
-### `loops.schedule`
+Register a named timer once inside `loop()`. Use a distinct stable ID for each task, matching `/^[a-zA-Z0-9._:-]{1,96}$/`. On hot reload, registering the same ID replaces its previous timer in this session. Set the interval in seconds (minimum 0.1) or pass a scheduler cron expression. Give `run` or `dispatch` the returned schedule, or an array of schedules. This requires `scheduler` and `session.state`. Choose a persistent agent for unattended runs.
 
-`loops.schedule(when, handler)` runs a callback for each matching tick. Pass an interval in seconds (minimum 0.1), or a supported cron expression such as `0 9 * * *` for 09:00 daily in the scheduler’s local time.
+### `monitor`
+
+Create a timer callback that tracks the first web search result. Grant `net.search`. Empty or unchanged results are ignored. If you supply both `channel` and `replyTo`, grant `channel.push` to send a notification on the first result and each change. A failure between notification and recording state can cause duplicates.
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, schedule, monitor } from "sandclave:loops/v2";
 
 function loop() {
-  loops.schedule(3600, () => {
-    const ticks = session.state.get<number>("ticks") ?? 0;
-    session.state.set("ticks", ticks + 1);
+  const releases = schedule("releases", "*/15 * * * *", monitor({ query: "Sandclave releases" }));
+  const counter = schedule("hourly", 3600, () => {
+    session.state.set("ticks", (session.state.get<number>("ticks") ?? 0) + 1);
+  });
+  run({
+    timer: [releases, counter],
+    text: () => String(session.state.get<number>("ticks") ?? 0),
   });
 }
 ```
 
-This counts hourly ticks without invoking a model. A timer has no user reply target. To deliver a message proactively, configure a destination and grant `channel.push`.
+In **Mock scenario**, test the two timers in order. The mock scheduler assigns `scenario-timer-1`, `scenario-timer-2` and so on by registration order. `type: timer` defaults to the first timer. To select another one, set `payload.timer_id` to its mock ID. The name `hourly` identifies the task in your code. The mock delivers ticks immediately.
 
-### `loops.monitor`
-
-`loops.monitor({ query, every, channel?, replyTo? })` tracks the top web search result. Configure a search provider and grant `net.search`. This example records the first usable result and later changes to its title or URL.
-
-```ts
-// af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
-
-function loop() {
-  loops.monitor({ query: "Sandclave releases", every: "*/15 * * * *" });
-}
+```yaml
+messages:
+  - type: timer
+  - text: How many hourly ticks?
+  - type: timer
+    payload: { timer_id: scenario-timer-2 }
+  - text: How many hourly ticks?
+ops:
+  search.web: '{"ok":true,"results":[{"title":"Release","url":"https://example.org/releases"}]}'
+expect: ["0", "1"]
+expect_ops: [scheduler.cron, scheduler.every, search.web]
 ```
-
-The interval here is 15 minutes. The latest result lives at `sandclave.loops.v1.monitor` in session state. To send notifications, supply both `channel` and `replyTo` and grant `channel.push`. Delivery precedes the state write, so a failed write can cause a duplicate notification.
-
-
-## Choose an entry point
-
-For an existing project, check `./sandclave loop catalog` or [compare Studio presets](built-in-loops.md#choose-a-behavior). Each of the twelve standard loops waits for messages, so calling a second loop below the first leaves it unreachable. Use [helpers](composable-helpers.md) to combine steps within one loop.

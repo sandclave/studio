@@ -264,10 +264,10 @@ const server = http.createServer(async (req, res) => {
           {
             name: 'standard-chat-v1',
             title: 'Text assistant',
-            description: 'Stateless text assistant powered by sandclave:loops/v1.',
+            description: 'Stateless text assistant powered by sandclave:loops/v2.',
             capabilities: ['llm.chat'],
             instructions: 'You are a helpful, concise assistant.',
-            loop: '// af-prelude-version: 2\nimport { loops } from "sandclave:loops/v1"\n\nfunction loop() {\n  loops.chat()\n}\n',
+            loop: '// af-prelude-version: 2\nimport { run, chat } from "sandclave:loops/v2"\n\nfunction loop() {\n  run(chat())\n}\n',
           },
           {
             name: 'standard-file-reader-v1',
@@ -276,7 +276,7 @@ const server = http.createServer(async (req, res) => {
             capabilities: ['llm.chat', 'tools', 'files'],
             skills: ['files_read'],
             instructions: 'Use files_read when asked about workspace files.',
-            loop: '// af-prelude-version: 2\nimport { loops } from "sandclave:loops/v1"\n\ntool.use("files.read")\n\nfunction loop() {\n  loops.chat({ tools: ["files_read"], maxToolRounds: 3 })\n}\n',
+            loop: '// af-prelude-version: 2\nimport { run, chat } from "sandclave:loops/v2"\n\ntool.use("files.read")\n\nfunction loop() {\n  run(chat({ tools: ["files_read"], maxToolRounds: 3 }))\n}\n',
           },
         ],
       },

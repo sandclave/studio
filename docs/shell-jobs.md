@@ -10,10 +10,10 @@ Send `/check` to look for `README.md` in project `app`. You need `shell.exec`, a
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run } from "sandclave:loops/v2";
 
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text !== "/check") return "Send /check to check README.md.";
     try {
       const result = shell.run("test -f README.md", { project: "app", timeout: 10 });
@@ -30,7 +30,7 @@ function loop() {
 
 ## Continue the conversation
 
-Use [`loops.events`](standard-loops.md#loopsevents) when replies and background jobs share an inbox. `onText` skips job completions, so a text-only handler will miss the result.
+Pass [`run({ text, shellResult })`](standard-loops.md#run) both handlers to receive background job results. A text-only handler skips those events.
 
 For longer work, use [`shell.start`](ops-reference.md#shellstart). Save the returned job ID with the pending task in [session state](session-lifecycle.md#sessionstate) if it must survive a reload. Return to the inbox. Match `shell.result` events by ID because jobs may finish out of order.
 

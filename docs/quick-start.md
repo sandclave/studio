@@ -4,7 +4,7 @@ Test a personal assistant without a model key. Connect a tool-capable model when
 
 ## Start the runtime
 
-Use Studio and Runtime v0.1.0-rc.1 or newer, or build from source. In an alpha.1 workspace, send `hello` to `echo` to check the connection. Create a fresh workspace with the newer runtime to try `assistant`.
+Use matching Studio and Runtime builds that include `sandclave:loops/v2`. For an older workspace, [migrate the loop](loops-reference.md#port-an-existing-loop) or try this in a new workspace.
 
 **Desktop** · Under **Local workspaces**, choose **Start locally**. Studio starts the included server and connects automatically. [Send a message](#send-a-message). For a separate server or the browser client, continue below.
 
@@ -31,22 +31,24 @@ In **Playground**, select `assistant` and send `/help`. The command runs locally
 
 Try “Remember that I prefer short replies.” In a new thread ask “How do I like my replies?” Inspect the trace for `memory_write` and `memory_recall`.
 
-`loops.respond` includes up to 12 recent turns from this conversation within the token budget and saves successful exchanges. The model can also save long-term facts by key and search them by keyword within the same memory scope. Both layers use SQLite without embeddings. Inspect the editable `default` profile in [Configuration → Memory](memory.md#starter-profile).
+`answer(msg)` includes up to 12 recent turns from this conversation within the token budget and saves successful exchanges. The model can also save long-term facts by key and search them by keyword within the same memory scope. Both layers use SQLite without embeddings. Inspect the editable `default` profile in [Configuration → Memory](memory.md#starter-profile).
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, assistant } from "sandclave:loops/v2";
 
 const toolsForAssistant = tool.set([
   "preset.coding", "files.meta", "http.get", "memory.write",
   tool.builtin("memory.recall", { fixed: { store: "facts", k: 6 } }),
 ]);
 
+const answer = assistant({ history: 12, tools: toolsForAssistant, maxToolRounds: 6, maxToolCalls: 12 });
+
 function loop() {
-  loops.onText(msg => {
+  run(msg => {
     if (msg.text.trim() === "/help") return "I can remember preferences, edit files, run commands and fetch web pages.";
     if (!agent.info().model) return "Choose a chat model for this agent to get started. Send /help to see what I can do.";
-    return loops.respond(msg, { history: 12, tools: toolsForAssistant, maxToolRounds: 6, maxToolCalls: 12 });
+    return answer(msg);
   });
 }
 ```

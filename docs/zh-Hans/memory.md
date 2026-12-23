@@ -1,6 +1,6 @@
 # 记忆
 
-用户说“再短一点”时，模型需要看到上一条回答。用 [`assistant`](standard-loops.md#loopsassistant) 就能自动带上历史。如果只是代码要读取任务 ID 或计数器，使用[会话状态](session-lifecycle.md#sessionstate)即可。
+用户说“再短一点”时，模型需要看到上一条回答。用 [`assistant`](standard-loops.md#assistant) 就能自动带上历史。如果只是代码要读取任务 ID 或计数器，使用[会话状态](session-lifecycle.md#sessionstate)即可。
 
 ## 默认记忆配置
 
@@ -14,10 +14,10 @@
 
 ```ts
 // af-prelude-version: 2
-import { loops } from "sandclave:loops/v1";
+import { run, assistant } from "sandclave:loops/v2";
 
 function loop() {
-  loops.assistant({ history: 6 });
+  run(assistant({ history: 6 }));
 }
 ```
 
@@ -30,7 +30,7 @@ agents:
     memory: conversational        # 内置方案
 ```
 
-在调试台的同一对话中，先发 `Call this project Juniper`，再发 `What did I name it?`。确认第二次请求包含上一轮对话。新会话的历史记录彼此独立。如果只想保存部分回答，可以用 [`context` 和 `remember`](composable-helpers.md#loopscontext)。
+在调试台的同一对话中，先发 `Call this project Juniper`，再发 `What did I name it?`。确认第二次请求包含上一轮对话。新会话的历史记录彼此独立。如果只想保存部分回答，可以用 [`context` 和 `remember`](composable-helpers.md#context)。
 
 ## 选择存储位置
 

@@ -85,7 +85,7 @@ export function useProjectsWorkspace({
         }
       }
       const files = draft && (draft.loopFiles ?? { [draft.loopEntry]: draft.loop })
-      if (files && draft && Object.values(files).some((source) => source.includes('onText'))) {
+      if (files && draft) {
         const commands = findLoopCommands(files, draft.loopEntry)
         for (const { command, reply } of commands) {
           const id = commandScenarioId(command)

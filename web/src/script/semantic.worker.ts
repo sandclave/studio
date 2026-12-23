@@ -5,6 +5,7 @@ import {
   semanticSignatureHelp,
 } from './semanticEngine'
 
+import { standardLoopsSpecifier } from './standardLoops.generated'
 import { createTypeChecker } from './typecheck'
 
 const typecheck = createTypeChecker()
@@ -35,6 +36,14 @@ self.onmessage = (ev: MessageEvent<SemanticWorkerRequest>) => {
     }
   } else if (msg.op === 'completions') {
     result = semanticCompletions(msg.source, msg.pos)
+    if (!result && msg.source.includes(standardLoopsSpecifier)) {
+      try {
+        result = typecheck.memberCompletions(msg.source, msg.pos, msg.activeFile, msg.bundleFiles, msg.packageFiles)
+      } catch {
+        // An incomplete draft must not disable local completion.
+        result = null
+      }
+    }
   } else if (msg.op === 'signatureHelp') {
     result = semanticSignatureHelp(msg.source, msg.pos)
   } else if (msg.op === 'definition') {

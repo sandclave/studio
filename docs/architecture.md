@@ -86,7 +86,7 @@ user ─► [channel driver]
        safety egress ─► journal "delivered" ─► gateway.Send ─► channel ─► user
 ```
 
-[`loops.turn`](composable-helpers.md#loopsturn) runs the tool exchange for you. With direct `llm.chat` calls, [dispatch each tool request](loop-recipes.md#multi-round-tool-loop) and return its result to the model. When a tool requires confirmation, the runtime waits for approval before execution.
+[`turn`](composable-helpers.md#turn) runs the tool exchange for you. With direct `llm.chat` calls, [dispatch each tool request](loop-recipes.md#multi-round-tool-loop) and return its result to the model. When a tool requires confirmation, the runtime waits for approval before execution.
 
 ---
 

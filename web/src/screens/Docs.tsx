@@ -36,7 +36,6 @@ const movedSections: Record<string, string> = {
 function movedLoopSection(slug: string | undefined, anchor: string) {
   if (!anchor || (slug !== 'loops' && slug !== 'loops-reference')) return
   const id = anchor.replace(/^\d+-/, '')
-  if (id === 'composing-loops-with-sandclaveloopsv1') return ['loops', 'adapt-the-same-loop']
   if (id === 'conversational-agent-with-memory') return ['memory', 'remember-a-conversation']
   if (id === 'api-reference' || id === 'built-in-script-api-reference') return ['ops-reference']
   if (id === 'patterns' || id === 'practical-examples') return ['loop-recipes']

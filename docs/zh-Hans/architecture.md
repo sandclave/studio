@@ -86,7 +86,7 @@ user ─► [channel driver]
        safety egress ─► journal "delivered" ─► gateway.Send ─► channel ─► user
 ```
 
-[`loops.turn`](composable-helpers.md#loopsturn) 会自动完成工具调用流程。直接调用 `llm.chat` 时，需要[逐个处理工具请求](loop-recipes.md#multi-round-tool-loop)，再把结果交回模型。工具要求确认时，运行时会等待批准再执行。
+[`turn`](composable-helpers.md#turn) 会自动完成工具调用流程。直接调用 `llm.chat` 时，需要[逐个处理工具请求](loop-recipes.md#multi-round-tool-loop)，再把结果交回模型。工具要求确认时，运行时会等待批准再执行。
 
 ---
 
